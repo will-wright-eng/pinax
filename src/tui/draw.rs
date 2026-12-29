@@ -6,13 +6,14 @@ use ratatui::widgets::{Block, Clear, HighlightSpacing, Paragraph, Row, Table, Ta
 use tui_input::Input;
 
 use super::app::App;
-use super::{board, pr, repo};
+use super::{board, pr, queue, repo};
 use crate::list::{ci_mark, synced};
 
-const KEYS: [(&str, &str); 8] = [
+const KEYS: [(&str, &str); 9] = [
     ("j k ↓ ↑", "Move"),
     ("Enter", "Drill in, or show a PR's ▸ parts"),
     ("Esc", "Go back, or clear the search"),
+    ("Tab", "Switch between the board and the review queue"),
     ("PgUp PgDn", "Scroll a PR by a page"),
     ("/", "Search by name"),
     ("b", "Open in browser"),
@@ -47,6 +48,8 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: i64) {
             Some(_) => " The first sync failed. Fix the problem below, then run `pinax sync`.",
         };
         frame.render_widget(text, body);
+    } else if app.shows_queue {
+        queue::draw(frame, body, &mut app.queue, &freshness(app.synced_at), now);
     } else {
         let freshness = freshness(app.synced_at);
         board::draw(
@@ -102,26 +105,57 @@ pub fn draw_search(
     title
 }
 
-/// Draws rows under a header, in columns just wide enough for what they hold.
+/// Which column gives way in a narrow window, how much room it needs, and which other columns
+/// disappear, in this order, to leave it that much.
+pub struct Fit {
+    pub column: usize,
+    pub room: u16,
+    pub drops: &'static [usize],
+}
+
+/// How wide each column has to be for what it holds.
+pub fn widths<const N: usize>(header: &[Line; N], rows: &[[Line; N]]) -> [u16; N] {
+    std::array::from_fn(|column| {
+        let cells = rows.iter().map(|row| row[column].width());
+        cells.max().unwrap_or(0).max(header[column].width()) as u16
+    })
+}
+
+/// Draws rows under a header. Rows listed in `gaps` get a blank line above them.
 pub fn draw_table<const N: usize>(
     frame: &mut Frame,
     area: Rect,
     state: &mut TableState,
     header: [Line<'static>; N],
     rows: Vec<[Line<'static>; N]>,
-    shrinks: usize,
+    fit: &Fit,
+    gaps: &[usize],
 ) {
-    let widths = std::array::from_fn::<_, N, _>(|column| {
-        let cells = rows.iter().map(|row| row[column].width());
-        let width = cells.max().unwrap_or(0).max(header[column].width()) as u16;
-        if column == shrinks {
-            Constraint::Max(width)
-        } else {
-            Constraint::Length(width)
+    let widths = widths(&header, &rows);
+    let room = fit.room.min(widths[fit.column]);
+    let mut columns: Vec<usize> = (0..N).collect();
+    for dropped in fit.drops {
+        let others = columns.iter().filter(|column| **column != fit.column);
+        let used: u16 = others.map(|column| widths[*column] + 2).sum();
+        if used + room < area.width {
+            break;
         }
+        columns.retain(|column| column != dropped);
+    }
+
+    let row = |cells: [Line<'static>; N]| {
+        let cells = cells.into_iter().enumerate();
+        let kept = cells.filter(|(column, _)| columns.contains(column));
+        Row::new(kept.map(|(_, cell)| cell))
+    };
+    let widths = columns.iter().map(|column| match widths[*column] {
+        width if *column == fit.column => Constraint::Max(width),
+        width => Constraint::Length(width),
     });
-    let table = Table::new(rows.into_iter().map(Row::new), widths)
-        .header(Row::new(header).dim())
+    let rows = rows.into_iter().enumerate();
+    let rows = rows.map(|(index, cells)| row(cells).top_margin(gaps.contains(&index).into()));
+    let table = Table::new(rows, widths)
+        .header(row(header).dim())
         .column_spacing(2)
         .highlight_symbol("▸")
         .highlight_spacing(HighlightSpacing::Always)

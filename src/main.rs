@@ -52,6 +52,7 @@ enum Command {
         /// Print the review queue instead of the board
         #[arg(long)]
         queue: bool,
+        /// Print JSON instead of a table
         #[arg(long)]
         json: bool,
     },

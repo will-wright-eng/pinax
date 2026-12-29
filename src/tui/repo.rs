@@ -4,8 +4,8 @@ use ratatui::style::Stylize;
 use ratatui::text::Line;
 
 use super::app::RepoView;
-use super::draw::{ci, draw_search, draw_table, draw_title};
-use crate::list::{age, heading};
+use super::draw::{Fit, ci, draw_search, draw_table, draw_title};
+use crate::list::{age, heading, teams};
 use crate::store::PrRow;
 
 pub fn draw(frame: &mut Frame, area: Rect, view: &mut RepoView, freshness: &str, now: i64) {
@@ -15,7 +15,27 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &mut RepoView, freshness: &str,
     let title = draw_search(frame, area, title, &prs.search, prs.is_typing);
     let area = draw_title(frame, area, title, freshness);
 
-    let header = [
+    let rows = prs.visible().map(|row| cells(row, now)).collect();
+    draw_table(
+        frame,
+        area,
+        &mut prs.table,
+        header(),
+        rows,
+        &FIT_TITLES,
+        &[],
+    );
+}
+
+/// Drops REVIEW, then LINES, then AUTHOR. A PR's own page shows all three.
+pub const FIT_TITLES: Fit = Fit {
+    column: 7,
+    room: 36,
+    drops: &[3, 4, 6],
+};
+
+pub fn header() -> [Line<'static>; 8] {
+    [
         Line::from("PR"),
         Line::from("REASON"),
         Line::from("CI"),
@@ -24,17 +44,20 @@ pub fn draw(frame: &mut Frame, area: Rect, view: &mut RepoView, freshness: &str,
         Line::from("UPDATED"),
         Line::from("AUTHOR"),
         Line::from("TITLE"),
-    ];
-    let rows = prs.visible().map(|row| cells(row, now)).collect();
-    draw_table(frame, area, &mut prs.table, header, rows, 7);
+    ]
 }
 
-fn cells(row: &PrRow, now: i64) -> [Line<'static>; 8] {
-    let title = if row.is_draft {
-        Line::from(vec!["draft ".dim(), row.title.clone().into()])
-    } else {
-        Line::from(row.title.clone())
-    };
+pub fn cells(row: &PrRow, now: i64) -> [Line<'static>; 8] {
+    let mut title = Line::default();
+    if row.is_draft {
+        title.push_span("draft ".dim());
+    }
+    let owner = row.name.split('/').next().unwrap_or_default();
+    let teams = teams(row).replace(&format!("{owner}/"), "");
+    if !teams.is_empty() {
+        title.push_span(format!("({teams}) ").yellow());
+    }
+    title.push_span(row.title.clone());
     [
         Line::from(format!("#{}", row.number)),
         Line::from(row.reason.as_deref().map_or("", heading)).yellow(),

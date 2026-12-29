@@ -1,6 +1,6 @@
 # pinax: design document
 
-**Status:** Draft for review · **Date:** 2026-12-28 · **Platform:** macOS · **Language:** Rust
+**Status:** v1 implemented · **Date:** 2026-12-28 · **Platform:** macOS · **Language:** Rust
 
 ## 1. Summary
 
@@ -135,6 +135,8 @@ Descriptions and comments drop HTML tags and comments. `<details>` blocks start 
 
 A PR can have several reasons. The queue shows it once, under the first that applies in the order above.
 
+In a narrow window, the queue first drops repo owners. Both PR lists then drop the REVIEW, LINES and AUTHOR columns in that order, so titles keep at least 36 characters.
+
 ### 4.4 Keys
 
 | Key | Action | Key | Action |
@@ -240,7 +242,7 @@ Offline and token errors end the run, because the other tiers would fail the sam
 
 Backoff has to be stored in the database, because a one-shot process remembers nothing between runs. Rate-limit backoff goes in `rate_limit`, which applies to every sync, and other tier failures go in `sync_state`.
 
-The last row matters because GitHub can return partial results with errors when a query uses too many resources ([changelog][resource]).
+The rows about errors in a 200 matter because GitHub can return partial results when a query uses too many resources ([changelog][resource]).
 
 ## 6. Data
 
@@ -494,12 +496,12 @@ File locking uses the standard library's `File::try_lock`.
 
 ```
 src/
-  main.rs        CLI and dispatch
+  main.rs        CLI, dispatch and the sync lock
   gh.rs          token subprocess
   github/        HTTP transport, queries, conversion to domain types
-  domain.rs      Repo, Pr, Reason and ReviewState; no I/O
+  domain.rs      Repo, Pr, Queue and Reason; no I/O
   store/         schema, writes, reads
-  sync/          tiers, backoff, budget, lock
+  sync/          tiers, backoff, budget, log
   tui/           app state, event loop, board, queue, repo, pr, markdown
   list.rs        board and queue as text or JSON
   config.rs      config.toml
@@ -688,18 +690,19 @@ query PrDetail($id: ID!) {
 
 **Tested on macOS with one live account (56 active repos, one accessible org):**
 
-- All five queries in Appendix A run without errors. The queue query costs 2 points and the others cost 1 each.
+- All the queries in Appendix A run without errors. `Inbox` costs 2 points and the others cost 1 each.
 - The queue query took 3.4–5.2 seconds. The repos query took 4.2–6.0 seconds for 56 repos, which is why its page size is 50.
 - The listed crates build together, the schema and board query load, and the launchd plist parses.
 - `gh auth token` works with an empty environment.
 - The queries compile with `graphql_client` against the full schema, and a rebuild takes about 1.5 seconds.
 - After a live sync, the DIRECT and MINE groups matched GitHub's REST search exactly.
+- Of 100 PRs the account had reviewed, all had the reviewed commit that RE-REVIEW compares, and 12 had newer commits.
 - A slow stand-in for `gh` finished its work after Ctrl-C, and after `sync`'s whole process group was killed.
 - The installed launchd job syncs, and `gh` can read the keychain from it. launchd counts the 120 seconds from the end of a run, so runs start about 124 seconds apart and are never early.
 - The board shows commits from other processes within about a second and keeps its cursor on the same repo. With it open, 9,000 commits left the SQLite log at 4 MB, and idling used about 0.5% of a CPU.
 - After `Enter`, a repo's 18 PRs arrived in about 2 seconds and a PR's details in about 1. Scrolling a 65 KB description takes about 1 ms per step.
 
-**Not tested yet:** a real blocked org, VIA TEAM and RE-REVIEW with live data (the test account had neither), and a full day under launchd with sleep and network loss.
+**Not tested yet:** a real blocked org, VIA TEAM with live data (no PR has reached the test account through a team alone), and a full day under launchd with sleep and network loss.
 
 [search]: https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests
 [limits]: https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api

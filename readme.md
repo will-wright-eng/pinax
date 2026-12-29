@@ -1,0 +1,85 @@
+# pinax
+
+The state of every GitHub repo you can access, in your terminal, with the ones that need your review at the top.
+
+```
+ non-archived  no forks  active 90d                      synced 40s ago
+ REPO               REVIEW  MINE  OPEN  CI  PUSHED
+▸acme/api                3     1    12  ✗   2h
+ acme/web                1     0     7  ✓   5h
+ you/dotfiles            0     0     1  ✓   3d
+```
+
+A background job refreshes a local cache every 2 minutes through your existing `gh` login. The app reads only that cache, so it opens instantly and still works offline. It never writes to GitHub.
+
+## Install
+
+You need macOS, a Rust toolchain, and the [GitHub CLI][gh] logged in with `gh auth login`.
+
+```sh
+cargo install --path .
+pinax agent install    # sync every 2 minutes, starting now
+pinax
+```
+
+To remove it, run `pinax agent uninstall`, then `cargo uninstall pinax`, then delete `~/.config/pinax`.
+
+## Use
+
+| Key | Action |
+|---|---|
+| `j` `k` or arrows | Move |
+| `Enter` | Open a repo's PRs, then a PR. On a PR, show its collapsed parts |
+| `Esc` | Go back, or clear the search |
+| `Tab` | Switch between the board and the review queue |
+| `/` | Search by name |
+| `b` | Open in the browser |
+| `PgUp` `PgDn` | Scroll a PR by a page |
+| `?` | Help |
+| `q` | Quit |
+
+The review queue groups PRs by why they're there: you were asked (DIRECT), a team of yours was (VIA TEAM), there are new commits since your review (RE-REVIEW), or they're yours (MINE).
+
+| Command | Purpose |
+|---|---|
+| `pinax list [--queue] [--json]` | Print the board or the queue, for scripts |
+| `pinax doctor` | Check `gh`, org access, the background job and data age |
+| `pinax sync` | Refresh whatever is due |
+| `pinax agent install\|uninstall\|status` | Manage the background job |
+
+## Configure
+
+Settings are optional and live in `~/.config/pinax/config.toml`:
+
+```toml
+active_days = 90             # hide repos with no push for this long
+expected_orgs = ["acme"]     # have doctor warn if GitHub doesn't list one
+```
+
+## When something looks wrong
+
+Run `pinax doctor`. It names each problem and the likely fix, such as an org that needs SSO or hasn't approved the GitHub CLI. Every request and error is in `~/.config/pinax/sync.log`.
+
+The cache, `~/.config/pinax/cache.db`, is safe to delete while the app is closed. It holds private PR data, so keep it out of any dotfiles repo.
+
+## Develop
+
+```sh
+cargo test
+cargo clippy --all-targets --all-features -- -D warnings
+```
+
+Queries live in `graphql/` and are checked at compile time against a copy of GitHub's schema. To update it:
+
+```sh
+curl -fo graphql/schema.graphql https://docs.github.com/public/fpt/schema.docs.graphql
+```
+
+## References
+
+- [Design document](docs/DESIGN.md): decisions, sync rules, database schema and queries
+- [GitHub CLI manual][gh]
+- [GitHub GraphQL API][graphql]
+
+[gh]: https://cli.github.com/manual/
+[graphql]: https://docs.github.com/en/graphql

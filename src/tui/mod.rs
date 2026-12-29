@@ -4,6 +4,7 @@ mod draw;
 mod list;
 mod markdown;
 mod pr;
+mod queue;
 mod repo;
 
 use std::env;
@@ -136,6 +137,7 @@ impl Session<'_> {
         app.warnings = warnings(store)?;
         app.board
             .load(store.board(self.config.pushed_since(now()))?);
+        app.queue.load(store.queue()?);
         if let Some(view) = &mut app.repo {
             view.prs.load(store.repo_prs(&view.id)?);
             view.synced_at = store.prs_fetched_at(&view.id)?;

@@ -287,6 +287,129 @@ fn a_repo_lists_what_helps_you_choose() {
     );
 }
 
+fn queue_app() -> App {
+    let queued = |reason: &str, number, title: &str| PrRow {
+        reason: Some(reason.into()),
+        ..pr(number, title)
+    };
+    let mut app = app(&["acme/api", "you/dotfiles"]);
+    app.queue.load(vec![
+        queued("direct", 123, "Fix the login flow"),
+        PrRow {
+            name: "you/dotfiles".into(),
+            url: "https://github.com/you/dotfiles/pull/7".into(),
+            ..queued("direct", 7, "Tidy up")
+        },
+        PrRow {
+            teams: Some(json!(["acme/core", "other/web"])),
+            ..queued("team", 45, "Add a quota")
+        },
+        queued("mine", 50, "Drop the old API"),
+    ]);
+    assert_eq!(press(&mut app, KeyCode::Tab), None);
+    app
+}
+
+#[test]
+fn the_queue_groups_prs_by_reason_and_names_teams() {
+    let mut app = queue_app();
+    assert_eq!(
+        screen(&mut app, 110, 9),
+        " Review queue  3 to review  1 mine                                                             synced 40s ago
+ REASON    PR              CI  REVIEW  LINES  UPDATED  AUTHOR  TITLE
+▸DIRECT    acme/api#123    ✓           +5 −3  2h       alice   Fix the login flow
+ DIRECT    you/dotfiles#7  ✓           +5 −3  2h       alice   Tidy up
+
+ VIA TEAM  acme/api#45     ✓           +5 −3  2h       alice   (core, other/web) Add a quota
+
+ MINE      acme/api#50     ✓           +5 −3  2h       alice   Drop the old API
+
+"
+    );
+}
+
+#[test]
+fn a_narrow_window_keeps_room_for_titles() {
+    let long = "A title that is quite a bit longer than the room there is for it";
+    let mut app = queue_app();
+    app.queue.load(vec![PrRow {
+        reason: Some("rereview".into()),
+        review_decision: Some("REVIEW_REQUIRED".into()),
+        author: Some("a-long-login".into()),
+        ..pr(123, long)
+    }]);
+    let mut lines = |width| {
+        let screen = screen(&mut app, width, 3);
+        let table: Vec<_> = screen.lines().skip(1).map(str::to_owned).collect();
+        table
+    };
+    for (width, columns) in [
+        (
+            106,
+            "PR            CI  REVIEW    LINES  UPDATED  AUTHOR        TITLE",
+        ),
+        (
+            105,
+            "PR       CI  REVIEW    LINES  UPDATED  AUTHOR        TITLE",
+        ),
+        (100, "PR       CI  LINES  UPDATED  AUTHOR        TITLE"),
+        (90, "PR       CI  UPDATED  AUTHOR        TITLE"),
+    ] {
+        let header = &lines(width)[0];
+        assert!(
+            header.ends_with(&format!("REASON     {columns}")),
+            "{width}: {header}"
+        );
+    }
+    assert_eq!(
+        lines(70),
+        [
+            " REASON     PR       CI  UPDATED  TITLE",
+            "▸RE-REVIEW  api#123  ✓   2h       A title that is quite a bit longer t",
+        ]
+    );
+}
+
+#[test]
+fn tab_switches_views_and_keeps_the_search() {
+    let mut app = queue_app();
+    type_keys(&mut app, "/you/");
+    assert_eq!(app.queue.visible().count(), 1);
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(visible(&app), ["you/dotfiles"]);
+    type_keys(&mut app, "k");
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(app.queue.visible().count(), 4);
+    assert_eq!(app.queue.selected().unwrap().number, 7);
+}
+
+#[test]
+fn a_queued_pr_opens_directly_and_goes_back_to_the_queue() {
+    let mut app = queue_app();
+    type_keys(&mut app, "j");
+    let url = "https://github.com/you/dotfiles/pull/7".to_owned();
+    assert_eq!(press(&mut app, KeyCode::Char('b')), Some(Effect::Open(url)));
+    assert_eq!(app.target(), None);
+
+    assert_eq!(press(&mut app, KeyCode::Enter), Some(Effect::Load));
+    assert_eq!(app.target(), Some((["--pr".into(), "PR_7".into()], None)));
+    assert!(screen(&mut app, 80, 6).starts_with(" you/dotfiles#7  Tidy up"));
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(press(&mut app, KeyCode::Esc), Some(Effect::Load));
+    assert!(screen(&mut app, 80, 6).starts_with(" Review queue"));
+}
+
+#[test]
+fn an_empty_queue_says_so_next_to_any_warning() {
+    let mut app = queue_app();
+    app.queue.load(vec![]);
+    app.warnings = vec!["beta: SSO authorization needed".into()];
+    let shown = screen(&mut app, 80, 6);
+    assert!(shown.contains("\n No PRs are waiting for you\n"));
+    assert!(shown.ends_with(" ⚠ beta: SSO authorization needed\n"));
+}
+
 #[test]
 fn a_pr_shows_everything_the_design_lists() {
     let ago = |hours: i64| {
@@ -464,9 +587,9 @@ fn quits_from_anywhere_with_ctrl_c() {
 fn help_lists_the_keys_until_the_next_one() {
     let mut app = app(&["acme/api"]);
     type_keys(&mut app, "?");
-    assert!(screen(&mut app, 60, 12).contains("│ b          Open in browser"));
+    assert!(screen(&mut app, 70, 12).contains("│ b          Open in browser"));
     type_keys(&mut app, "q");
-    assert!(!screen(&mut app, 60, 12).contains("Open in browser"));
+    assert!(!screen(&mut app, 70, 12).contains("Open in browser"));
 }
 
 #[test]

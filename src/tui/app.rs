@@ -12,6 +12,8 @@ pub struct App {
     pub is_outdated: bool,
     pub shows_help: bool,
     pub board: List<BoardRow>,
+    pub queue: List<PrRow>,
+    pub shows_queue: bool,
     pub synced_at: Option<i64>,
     pub repo: Option<RepoView>,
     pub pr: Option<PrView>,
@@ -44,6 +46,19 @@ pub enum Effect {
 /// What a targeted sync should refresh, as arguments for `pinax sync`.
 pub type Target = [String; 2];
 
+impl PrView {
+    fn new(row: &PrRow) -> Self {
+        Self {
+            row: row.clone(),
+            detail: None,
+            synced_at: None,
+            scroll: 0,
+            height: 0,
+            is_expanded: false,
+        }
+    }
+}
+
 impl App {
     pub fn new(active_days: u32) -> Self {
         Self {
@@ -54,6 +69,8 @@ impl App {
             is_outdated: false,
             shows_help: false,
             board: List::new(),
+            queue: List::new(),
+            shows_queue: false,
             synced_at: None,
             repo: None,
             pr: None,
@@ -67,6 +84,10 @@ impl App {
         }
         if self.shows_help {
             self.shows_help = false;
+            return None;
+        }
+        if key.code == KeyCode::Tab && self.pr.is_none() && self.repo.is_none() {
+            self.switch_home();
             return None;
         }
         if !self.is_typing() {
@@ -84,6 +105,8 @@ impl App {
             self.update_pr(key.code)
         } else if self.repo.is_some() {
             self.update_repo(event, key.code)
+        } else if self.shows_queue {
+            self.update_queue(event, key.code)
         } else {
             self.update_board(event, key.code)
         }
@@ -103,6 +126,26 @@ impl App {
         Some(Effect::Load)
     }
 
+    fn update_queue(&mut self, event: &Event, key: KeyCode) -> Option<Effect> {
+        if self.queue.handle(event, key) || key != KeyCode::Enter {
+            return None;
+        }
+        self.pr = Some(PrView::new(self.queue.selected()?));
+        Some(Effect::Load)
+    }
+
+    /// Swaps the board and the queue, which share one search.
+    fn switch_home(&mut self) {
+        if self.shows_queue {
+            self.board.search_for(self.queue.search.clone());
+        } else {
+            self.queue.search_for(self.board.search.clone());
+        }
+        self.shows_queue = !self.shows_queue;
+        self.board.is_typing = false;
+        self.queue.is_typing = false;
+    }
+
     fn update_repo(&mut self, event: &Event, key: KeyCode) -> Option<Effect> {
         let prs = &mut self.repo.as_mut()?.prs;
         if prs.handle(event, key) {
@@ -110,16 +153,7 @@ impl App {
         }
         match key {
             KeyCode::Esc => self.repo = None,
-            KeyCode::Enter => {
-                self.pr = Some(PrView {
-                    row: prs.selected()?.clone(),
-                    detail: None,
-                    synced_at: None,
-                    scroll: 0,
-                    height: 0,
-                    is_expanded: false,
-                });
-            }
+            KeyCode::Enter => self.pr = Some(PrView::new(prs.selected()?)),
             _ => return None,
         }
         Some(Effect::Load)
@@ -146,7 +180,7 @@ impl App {
         match (&self.pr, &self.repo) {
             (Some(_), _) => false,
             (None, Some(repo)) => repo.prs.is_typing,
-            (None, None) => self.board.is_typing,
+            (None, None) => self.board.is_typing || self.queue.is_typing,
         }
     }
 
@@ -154,6 +188,7 @@ impl App {
         match (&self.pr, &self.repo) {
             (Some(pr), _) => Some(pr.row.url.clone()),
             (None, Some(repo)) => Some(repo.prs.selected()?.url.clone()),
+            (None, None) if self.shows_queue => Some(self.queue.selected()?.url.clone()),
             (None, None) => Some(format!(
                 "https://github.com/{}",
                 self.board.selected()?.name

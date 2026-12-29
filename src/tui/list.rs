@@ -66,6 +66,11 @@ impl<T: Item> List<T> {
         self.visible().nth(self.table.selected()?)
     }
 
+    pub fn search_for(&mut self, search: Input) {
+        self.search = search;
+        self.keep_selection(0);
+    }
+
     /// Handles keys for moving and searching, and says whether it used this one.
     pub fn handle(&mut self, event: &Event, key: KeyCode) -> bool {
         let is_filtered = self.is_typing || !self.search.value().is_empty();

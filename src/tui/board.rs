@@ -3,7 +3,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 
-use super::draw::{ci, draw_search, draw_table, draw_title};
+use super::draw::{Fit, ci, draw_search, draw_table, draw_title};
 use super::list::List;
 use crate::list::age;
 use crate::store::BoardRow;
@@ -30,7 +30,12 @@ pub fn draw(
         Line::from("PUSHED"),
     ];
     let rows = board.visible().map(|row| cells(row, now)).collect();
-    draw_table(frame, area, &mut board.table, header, rows, 0);
+    let fit = Fit {
+        column: 0,
+        room: 0,
+        drops: &[],
+    };
+    draw_table(frame, area, &mut board.table, header, rows, &fit, &[]);
 }
 
 fn cells(row: &BoardRow, now: i64) -> [Line<'static>; 6] {
