@@ -1,3 +1,4 @@
+mod agent;
 mod config;
 mod doctor;
 mod domain;
@@ -54,6 +55,19 @@ enum Command {
     },
     /// Check gh, scopes, org access, launchd and data age
     Doctor,
+    /// Manage the launchd job that keeps the data fresh
+    #[command(subcommand)]
+    Agent(Agent),
+}
+
+#[derive(Subcommand)]
+enum Agent {
+    /// Sync every 2 minutes, starting now
+    Install,
+    /// Stop syncing and remove the job
+    Uninstall,
+    /// Check that the job is loaded
+    Status,
 }
 
 fn main() -> ExitCode {
@@ -97,6 +111,19 @@ fn run(command: Command) -> Result<bool> {
             let report = doctor::run(&paths, &config, now(), deadline)?;
             std::io::stdout().write_all(report.text.as_bytes())?;
             Ok(report.problems == 0)
+        }
+        Command::Agent(action) => {
+            match action {
+                Agent::Install => agent::install(&paths)?,
+                Agent::Uninstall => {
+                    agent::uninstall(&paths)?;
+                    println!("removed");
+                    return Ok(true);
+                }
+                Agent::Status => {}
+            }
+            println!("{}", agent::status(&paths)?);
+            Ok(true)
         }
     }
 }

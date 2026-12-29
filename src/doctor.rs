@@ -1,17 +1,15 @@
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use anyhow::Result;
 
+use crate::agent;
 use crate::config::{Config, Paths};
 use crate::domain::Tier;
 use crate::gh;
 use crate::list::{age, org_problem};
 use crate::store::Store;
 use crate::sync::{Budget, budget};
-
-const AGENT: &str = "dev.pinax.sync";
 
 #[derive(Default)]
 pub struct Report {
@@ -33,7 +31,10 @@ impl Report {
 pub fn run(paths: &Paths, config: &Config, now: i64, deadline: Instant) -> Result<Report> {
     let mut report = Report::default();
     check_gh(&mut report, deadline);
-    check_agent(&mut report)?;
+    match agent::status(paths) {
+        Ok(status) => report.ok(format!("launchd: {status}")),
+        Err(problem) => report.problem(format!("launchd: {problem:#}")),
+    }
     match Store::open_read_only(&paths.database()) {
         Ok(store) => {
             check_orgs(&mut report, &store, config)?;
@@ -66,23 +67,6 @@ fn check_gh(report: &mut Report, deadline: Instant) {
             "scopes: missing {missing}, run `gh auth refresh -h github.com -s {missing}`"
         ));
     }
-}
-
-fn check_agent(report: &mut Report) -> Result<()> {
-    let loaded = Command::new("/bin/launchctl")
-        .args(["list", AGENT])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()?
-        .success();
-    if loaded {
-        report.ok(format!("launchd: {AGENT} is loaded"));
-    } else {
-        report.problem(format!(
-            "launchd: {AGENT} isn't loaded, so data only refreshes when you run `pinax sync`"
-        ));
-    }
-    Ok(())
 }
 
 fn check_orgs(report: &mut Report, store: &Store, config: &Config) -> Result<()> {
@@ -128,6 +112,7 @@ fn check_data(report: &mut Report, store: &Store, now: i64) -> Result<()> {
             Some(at) => format!("synced {} ago", age(now - at)),
             None => "never synced".into(),
         };
+        let is_fresh = |at| now - at <= 3 * tier.interval();
         match state.last_error {
             Some(error) if state.failures == 0 => {
                 report.problem(format!("{name}: {synced}, some rows are hidden: {error}"));
@@ -136,8 +121,13 @@ fn check_data(report: &mut Report, store: &Store, now: i64) -> Result<()> {
                 "{name}: {synced}, failed runs since: {}, last error: {error}",
                 state.failures
             )),
-            None if state.last_success_at.is_none() => report.problem(format!("{name}: {synced}")),
-            None => report.ok(format!("{name}: {synced}")),
+            None if state.last_success_at.is_some_and(is_fresh) => {
+                report.ok(format!("{name}: {synced}"));
+            }
+            None => {
+                let interval = age(tier.interval());
+                report.problem(format!("{name}: {synced}, expected every {interval}"));
+            }
         }
     }
     Ok(())
@@ -190,10 +180,18 @@ mod tests {
             lines[3..],
             [
                 "✗ queue: never synced, failed runs since: 1, last error: can't reach GitHub",
-                "✗ repos: never synced",
+                "✗ repos: never synced, expected every 10m",
                 "✓ orgs: synced 1m ago",
             ]
         );
         assert_eq!(report.problems, 4);
+
+        let mut later = Report::default();
+        check_data(&mut later, &store, 100 + 19 * 60 * 60).unwrap();
+        assert!(
+            later
+                .text
+                .ends_with("✗ orgs: synced 19h ago, expected every 6h\n")
+        );
     }
 }

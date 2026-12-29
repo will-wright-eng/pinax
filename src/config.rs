@@ -35,6 +35,7 @@ impl Config {
 }
 
 pub struct Paths {
+    pub home: PathBuf,
     pub cache: PathBuf,
     pub logs: PathBuf,
     pub config: PathBuf,
@@ -43,11 +44,20 @@ pub struct Paths {
 impl Paths {
     pub fn new() -> Result<Self> {
         let home = std::env::home_dir().context("can't find your home directory")?;
-        Ok(Self {
+        Ok(Self::under(home))
+    }
+
+    pub fn under(home: PathBuf) -> Self {
+        Self {
             cache: home.join("Library/Caches/pinax"),
             logs: home.join("Library/Logs/pinax"),
             config: home.join(".config/pinax/config.toml"),
-        })
+            home,
+        }
+    }
+
+    pub fn agent(&self) -> PathBuf {
+        self.home.join("Library/LaunchAgents/dev.pinax.sync.plist")
     }
 
     pub fn database(&self) -> PathBuf {

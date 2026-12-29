@@ -453,6 +453,8 @@ The `Orgs` query therefore asks for one private repo per org, to trigger the err
 </plist>
 ```
 
+The paths are the `pinax` that ran `install` and the first `gh` on your `PATH`. Running `install` again replaces the job, for example after moving either one. `agent status` and `doctor` report a recorded path that no longer exists, and `doctor` also flags data older than three intervals.
+
 It's a LaunchAgent, not a LaunchDaemon, because it must run in your login session to reach the `gh` keychain entry. Runs missed during sleep aren't made up, so data can be up to one interval old after waking. The TUI also starts a sync on launch if the queue is overdue.
 
 ## 9. Security
