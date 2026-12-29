@@ -1,21 +1,19 @@
-# repoboard: design document
+# pinax: design document
 
 **Status:** Draft for review · **Date:** 2026-12-28 · **Platform:** macOS · **Language:** Rust
 
-`repoboard` is a working name.
-
 ## 1. Summary
 
-repoboard is a terminal app that shows the current state of every GitHub repo you can access, across your personal account and your organizations, with the repos that need your review at the top.
+pinax is a terminal app that shows the current state of every GitHub repo you can access, across your personal account and your organizations, with the repos that need your review at the top.
 
 A short-lived sync command, run by launchd, fetches state from GitHub into a local SQLite database. The TUI reads only from that database, so it opens instantly and never waits on the network to draw.
 
 ### Goals
 
-- Show all non-archived repos in one list, ranked by whether they need you.
+- Show your active, non-archived repos in one list, ranked by whether they need you.
 - Show which open PRs need your review, and why.
 - Drill down from repo to PR list to PR detail.
-- Filter by org, visibility, archived state, forks and activity with single keys.
+- Narrow the board with a sensible default filter and a name search.
 - Authenticate through the existing `gh` login, with no personal access token.
 - Use only a small share of the GitHub API budget.
 
@@ -24,6 +22,10 @@ A short-lived sync command, run by launchd, fetches state from GitHub into a loc
 - A notification inbox, or desktop notifications.
 - History, trends or an audit trail.
 - Writing to GitHub: approving, commenting or merging. Pressing `b` opens the browser instead.
+- Muting repos.
+- Filter keys (org, visibility, archived, forks, activity) and saved filters.
+- Manual refresh. Data refreshes on a schedule, on launch and on drill-in.
+- Tuning for accounts with thousands of repos.
 - GitHub Enterprise Server, multiple simultaneous accounts, Linux or Windows.
 
 ## 2. Decisions
@@ -36,22 +38,21 @@ A short-lived sync command, run by launchd, fetches state from GitHub into a loc
 | D4 | SQLite in WAL mode | The TUI can read while a sync writes | Rollback journal; JSON files |
 | D5 | Store current state only | Recency matters, history doesn't | Event log |
 | D6 | The database is a disposable cache | Everything in it can be fetched again | Versioned migrations |
-| D7 | Mutes and saved filters live outside the database | They can't be fetched again | A table in the cache |
-| D8 | GraphQL for all v1 queries | One call returns many repos or PRs with nested data | REST, which needs many more calls |
-| D9 | Blocking I/O, no async runtime | Requests are serial and the process is short | `tokio` with `octocrab` |
+| D7 | GraphQL for all v1 queries | One call returns many repos or PRs with nested data | REST, which needs many more calls |
+| D8 | Blocking I/O, no async runtime | Requests are serial and the process is short | `tokio` with `octocrab` |
 
 ## 3. Architecture
 
 ```
- launchd, every 120s ──▶ repoboard sync ──▶ gh auth token
+ launchd, every 120s ──▶ pinax sync ──▶ gh auth token
                               │    ▲
                               │    └────── GitHub GraphQL API
                               ▼
                         cache.db (SQLite, WAL)
                               │
                               ▼
- you ──▶ repoboard (TUI) ── reads only
-              └── spawns `repoboard sync ...` for refresh and drill-in
+ you ──▶ pinax (TUI) ── reads only
+              └── spawns `pinax sync ...` when data is overdue and for drill-in
 ```
 
 Two rules keep this simple:
@@ -59,38 +60,43 @@ Two rules keep this simple:
 1. **Only `sync` uses the network or writes to the database.**
 2. **The TUI opens the database read-only.** When it needs newer data, it starts a `sync` subprocess and shows cached data in the meantime.
 
+If there is no database yet, the TUI starts `pinax sync`, shows a "first sync" screen, and opens the database once it exists and its schema is ready. Sync errors appear on that screen.
+
+The TUI watches every sync it starts. If one exits with a nonzero code, the footer shows the last line of its stderr next to the data's age.
+
 ### Commands
 
 | Command | Purpose |
 |---|---|
-| `repoboard` | Open the TUI |
-| `repoboard sync` | Refresh whatever is due, then exit |
-| `repoboard sync --force` | Refresh the queue and repos now (the TUI's `r` key) |
-| `repoboard sync --repo ID` | Refresh one repo's open PRs |
-| `repoboard sync --pr ID` | Refresh one PR's detail |
-| `repoboard list [--queue] [--json]` | Print the board or queue without the TUI |
-| `repoboard doctor` | Check `gh`, scopes, org access, launchd and data age |
-| `repoboard agent install\|uninstall\|status` | Manage the launchd job |
+| `pinax` | Open the TUI |
+| `pinax sync` | Refresh whatever is due, then exit |
+| `pinax sync --repo ID` | Refresh one repo's open PRs |
+| `pinax sync --pr ID` | Refresh one PR's detail |
+| `pinax list [--queue] [--json]` | Print the board or queue without the TUI |
+| `pinax doctor` | Check `gh`, scopes, org access, launchd and data age |
+| `pinax agent install\|uninstall\|status` | Manage the launchd job |
+
+`list` shows the same rows as the TUI, with the default filter and order, and never starts a sync. `--json` prints an array of objects with the board or queue columns under their section 6.5 names, plus `fetched_at`.
 
 ## 4. User interface
 
 ### 4.1 Repo board (home)
 
 ```
- all orgs ▾  non-archived  public+private  active 90d      synced 40s ago
+ non-archived  no forks  active 90d                      synced 40s ago
  REPO               REVIEW  MINE  OPEN  CI  PUSHED
 ▸acme/api                3     1    12  ✗   2h
  acme/web                1     0     7  ✓   5h
  you/dotfiles            0     0     1  ✓   3d
 
- ⚠ beta: SSO authorization needed · 1 muted repo has reviews waiting
+ ⚠ beta: SSO authorization needed
 ```
 
 - **REVIEW** counts PRs that need your review. **MINE** counts your own open PRs. **OPEN** counts all open PRs.
 - **CI** is the status of the default branch.
 - Repos sort by REVIEW, then by most recent push.
 
-**Default filter:** non-archived, public and private, no forks, and pushed in the last 90 days. A repo with a PR waiting on you, or with your own open PR, shows regardless of forks and age. Muting always wins, but the footer reports muted repos that have reviews waiting.
+**Default filter:** non-archived, public and private, no forks, and pushed in the last 90 days. A repo with a PR waiting on you, or with your own open PR, shows regardless of forks and age. `/` narrows the list further by matching `owner/name`, so typing an org name shows only that org.
 
 ### 4.2 Drill-down
 
@@ -102,14 +108,26 @@ Two rules keep this simple:
 
 Each level draws cached data at once, shows its age, and starts a targeted sync if the data is more than 60 seconds old.
 
+PR detail is one request with no paging:
+
+| Section | Limit |
+|---|---|
+| Description | Full text |
+| Reviews | Latest per reviewer, up to 50 |
+| Threads | Last 50 fetched, only unresolved ones shown, first 10 comments each |
+| Checks | First 100, failures at the top |
+| Files | First 100, with path and added and deleted line counts, but no diff |
+
+When a section is cut off, it says so, for example "50 of 120, press `b` for the rest".
+
 ### 4.3 Review queue
 
-`Tab` switches from the board to a list of PRs across all repos, grouped by reason. It uses the same data and filters.
+`Tab` switches from the board to a list of PRs across all repos, grouped by reason. It uses the same data and the same `/` search.
 
 | Group | Meaning |
 |---|---|
 | DIRECT | You were asked by name |
-| VIA TEAM | A team you belong to was asked |
+| VIA TEAM | A team you belong to was asked. The row names every team asked on the PR |
 | RE-REVIEW | You reviewed it, and the head commit has changed since |
 | MINE | You opened it |
 
@@ -119,13 +137,10 @@ A PR can have several reasons. The queue shows it once, under the first that app
 
 | Key | Action | Key | Action |
 |---|---|---|---|
-| `j` `k` or arrows | Move | `o` | Choose org |
-| `Enter` | Drill in | `v` | Cycle visibility |
-| `Esc` | Go back | `a` | Toggle archived |
-| `Tab` | Board or queue | `f` | Toggle forks |
-| `/` | Search by name | `d` | Cycle activity window |
-| `r` | Refresh | `m` | Mute or unmute repo |
-| `b` | Open in browser | `?` `q` | Help, quit |
+| `j` `k` or arrows | Move | `/` | Search by name |
+| `Enter` | Drill in | `b` | Open in browser |
+| `Esc` | Go back | `?` | Help |
+| `Tab` | Board or queue | `q` | Quit |
 
 ### 4.5 Live updates
 
@@ -140,12 +155,15 @@ launchd wakes `sync` every 120 seconds. Each tier runs only if it's due.
 | Tier | Fetches | Interval | Est. points per run |
 |---|---|---|---|
 | `queue` | The four PR searches | 2 min | 2 |
-| `repos` | Non-archived repos, 100 per page | 10 min | 2 per page |
-| `archived` | Archived repos | 24 h | 2 per page |
+| `repos` | Non-archived repos, 50 per page | 10 min | 1 per page |
 | `orgs` | Your org list and access status | 6 h | 1 |
 | Targeted | One repo's PRs, or one PR's detail | On drill-in | 1 |
 
 A tier counts as due up to 10 seconds early. Otherwise, small timer drift would make a 120-second tier skip every other run.
+
+These intervals are fixed in v1.
+
+The `repos` tier covers repos you own, repos in your orgs and repos where you're a collaborator. Its query must set both `affiliations` and `ownerAffiliations` to `OWNER`, `COLLABORATOR` and `ORGANIZATION_MEMBER`. Without `ownerAffiliations`, GitHub leaves out org repos.
 
 ### 5.2 Review queue searches
 
@@ -165,18 +183,18 @@ Reasons are derived as follows:
 - **rereview:** in `reviewed`, not in `requested`, and the commit of your latest review differs from the PR's head commit.
 - **mine:** in `mine`.
 
-The `reviewed` search is necessary because GitHub drops a PR from `review-requested` once you submit a review ([search docs][search]). Without it, commits pushed after your review would go unnoticed. A rebase or a merge from the base branch also changes the head commit, so RE-REVIEW will have some false positives.
+The `reviewed` search is necessary because GitHub drops a PR from `review-requested` once you submit a review ([search docs][search]). Without it, commits pushed after your review would go unnoticed. A rebase or a merge from the base branch also changes the head commit, so RE-REVIEW will have some false positives. It includes PRs you've already approved, so commits pushed after an approval aren't missed.
 
 ### 5.3 Run sequence
 
 1. Take an exclusive file lock. If another scheduled sync holds it, exit successfully.
-2. Read `sync_state` and list the tiers that are due.
+2. Read `sync_state` and `rate_limit`, and list the tiers that are due and allowed.
 3. Get a token from `gh`.
 4. For each due tier, fetch **every page into memory**.
 5. Write the tier in **one transaction**: upsert rows, remove missing ones, and update `sync_state`.
 6. Exit. A 90-second deadline covers the whole run, because launchd won't start a second copy while one is still running.
 
-Targeted syncs skip the lock, so drilling in never waits for a scheduled sync. The stale-write guard in section 6.3 makes the overlap safe.
+Targeted syncs skip the lock but still check `rate_limit`, so drilling in never waits for a scheduled sync. The stale-write guard in section 6.3 makes the overlap safe.
 
 ### 5.4 Rate limits
 
@@ -185,11 +203,11 @@ GitHub allows 5,000 GraphQL points per hour per user, and stops any request that
 | Work | Points per hour |
 |---|---|
 | Queue: 30 runs × 2 | 60 |
-| Repos: 6 runs × 3 pages × 2 | 36 |
+| Repos: 6 runs × 6 pages × 1 | 36 |
 | Drill-ins, assuming 50 | 50 |
 | **Total** | **~150, or 3%** |
 
-These figures come from GitHub's cost formula, not live measurements. Every query also requests `rateLimit { cost remaining resetAt }`, and `sync` logs the real cost.
+The points per query were measured on one account. Every query also requests `rateLimit { cost remaining resetAt }`, and `sync` logs the real cost.
 
 The budget is shared with `gh` and anything else using the same login, so `sync` backs off early:
 
@@ -199,18 +217,20 @@ The budget is shared with `gh` and anything else using the same login, so `sync`
 | 250–999 | Queue tier and drill-ins only |
 | Under 250 | Nothing until `resetAt` |
 
+The single-row `rate_limit` table carries this state between runs. Every sync, including targeted ones, reads it before calling GitHub and updates it after each response. Once `reset_at` has passed, the stored `remaining` is ignored.
+
 ### 5.5 Failures
 
 | Failure | Response |
 |---|---|
 | Offline or DNS error | Keep the data, retry on the next tick |
 | 401 | Get a new token once, then record an auth error |
-| 403 or 429 with `retry-after` | Set `next_due_at` from the header |
-| Rate limited without the header | Wait at least 1 minute, doubling up to 1 hour |
+| 403 or 429 with `retry-after` | Set `blocked_until` from the header |
+| Rate limited without the header | Set `blocked_until` at least 1 minute ahead, doubling up to 1 hour |
 | 502 or 504 | Halve the page size and retry once |
-| 200 with an `errors` array | Treat as incomplete: upsert what arrived, delete nothing |
+| 200 with an `errors` array | Treat as incomplete: upsert what arrived. If the error names an org, keep that org's rows and clean up the rest. Otherwise, delete nothing |
 
-Backoff has to be stored in `sync_state`, because a one-shot process remembers nothing between runs. `--force` ignores a tier's normal interval but still respects backoff.
+Backoff has to be stored in the database, because a one-shot process remembers nothing between runs. Rate-limit backoff goes in `rate_limit`, which applies to every sync, and other tier failures go in `sync_state`.
 
 The last row matters because GitHub can return partial results with errors when a query uses too many resources ([changelog][resource]).
 
@@ -228,7 +248,7 @@ Write-ahead logging and "recent data only" are separate decisions:
 | Property | Choice | What we accept |
 |---|---|---|
 | Atomicity | One transaction per tier, written only after the fetch finishes | A failed sync leaves older but complete data |
-| Consistency | Foreign keys on, `STRICT` tables, and no deletions after an incomplete fetch | Closed PRs can linger until the next complete sync |
+| Consistency | Foreign keys on, `STRICT` tables, and no deletions of rows an incomplete fetch may have missed | Closed PRs can linger until the next complete sync |
 | Isolation | Short read transactions in the TUI, snapshot reads through WAL | Board and detail can differ in age, so each shows its own |
 | Durability | `synchronous=NORMAL` | A power cut can lose the last commits, which the next sync restores |
 
@@ -252,12 +272,14 @@ GitHub's `updatedAt` isn't used for this, because CI status can change without c
 | After a complete... | Remove |
 |---|---|
 | `queue` sync | All `pr_reason` rows, then insert the new set |
-| `repos` or `archived` sync | Repos of that kind not in the result, unless a PR with a reason refers to them |
+| `repos` sync | Repos not in the result, unless a PR with a reason refers to them |
 | `--repo` sync | That repo's PRs not in the result and older than the request |
+
+If an error is tied to one org, the same removals run but skip that org's rows, including the `pr_reason` rows of its PRs. If an error can't be tied to an org, nothing is removed.
 
 PRs with no reason that haven't been fetched for 24 hours are also removed.
 
-The exception for repos matters because you can be asked to review in a repo that isn't in your own repo list. In that case, the queue sync adds the repo row, with `open_prs` left empty.
+The exception for repos matters because you can be asked to review in a repo that isn't in your own repo list. In that case, the queue sync adds the repo row, with `open_prs` left empty. It only inserts rows that don't exist. The `repos` tier owns all updates to existing ones, because the queue query doesn't return PR counts, issue counts or CI state.
 
 ### 6.5 Schema
 
@@ -273,7 +295,6 @@ CREATE TABLE repo (
   owner          TEXT NOT NULL,
   visibility     TEXT NOT NULL,
   is_fork        INTEGER NOT NULL,
-  is_archived    INTEGER NOT NULL,
   pushed_at      INTEGER,
   open_prs       INTEGER,                    -- NULL: not yet fetched
   open_issues    INTEGER,
@@ -306,6 +327,7 @@ CREATE INDEX pr_by_repo ON pr(repo_id);
 CREATE TABLE pr_reason (
   pr_id   TEXT NOT NULL REFERENCES pr(id) ON DELETE CASCADE,
   reason  TEXT NOT NULL CHECK (reason IN ('direct','team','rereview','mine')),
+  teams   TEXT,                              -- JSON array of team slugs; 'team' only
   PRIMARY KEY (pr_id, reason)
 ) STRICT, WITHOUT ROWID;
 
@@ -316,11 +338,18 @@ CREATE TABLE pr_detail (
 ) STRICT;
 
 CREATE TABLE sync_state (
-  tier             TEXT PRIMARY KEY,         -- queue, repos, archived, orgs
+  tier             TEXT PRIMARY KEY,         -- queue, repos, orgs
   last_success_at  INTEGER,
   next_due_at      INTEGER NOT NULL,
   failures         INTEGER NOT NULL DEFAULT 0,
   last_error       TEXT
+) STRICT;
+
+CREATE TABLE rate_limit (
+  id             INTEGER PRIMARY KEY CHECK (id = 1),
+  remaining      INTEGER,
+  reset_at       INTEGER,
+  blocked_until  INTEGER                     -- from retry-after or backoff
 ) STRICT;
 
 CREATE TABLE org_access (
@@ -346,33 +375,25 @@ SELECT r.name,
 FROM repo r
 LEFT JOIN pr p        ON p.repo_id = r.id
 LEFT JOIN pr_reason x ON x.pr_id = p.id
-WHERE r.is_archived = 0
 GROUP BY r.id
 HAVING review > 0 OR mine > 0 OR (r.is_fork = 0 AND r.pushed_at >= :cutoff)
 ORDER BY review DESC, r.pushed_at DESC;
 ```
 
-This is the default filter except for mutes, which the TUI applies in memory.
+This is the default filter. The TUI applies `/` search to the result in memory.
 
 ### 6.7 Files
 
 | Path | Contents | Safe to delete |
 |---|---|---|
-| `~/Library/Caches/repoboard/cache.db` | GitHub state | Yes, with the TUI closed |
-| `~/.config/repoboard/config.toml` | Settings you edit | No |
-| `~/.config/repoboard/state.toml` | Mutes and saved filters, written by the app | No |
-| `~/Library/Logs/repoboard/sync.log` | Sync log, capped at 1 MB | Yes |
-
-`state.toml` is written to a temporary file and renamed, so a crash can't leave it half-written.
+| `~/Library/Caches/pinax/cache.db` | GitHub state | Yes, with the TUI closed |
+| `~/.config/pinax/config.toml` | Settings you edit | No |
+| `~/Library/Logs/pinax/sync.log` | Sync log, capped at 1 MB | Yes |
 
 ```toml
 # config.toml
 active_days = 90
 expected_orgs = ["acme", "beta"]   # doctor warns if one is missing
-
-[intervals]
-queue = "2m"
-repos = "10m"
 ```
 
 ## 7. Authentication and org access
@@ -389,13 +410,13 @@ This is the main correctness risk. An org can restrict OAuth apps ([docs][oauth]
 - Each org has a status in `org_access`, and the board footer shows any that isn't `ok`.
 - `expected_orgs` catches orgs that GitHub leaves out altogether.
 - `doctor` prints the likely fix for each org.
-- If an error can't be tied to one org, that tier deletes nothing.
+- If an error names an org, only that org's rows are protected from deletion. If it can't be tied to one org, that tier deletes nothing.
 
 How GitHub's GraphQL API reports each case needs testing with real orgs. That's part of milestone 1.
 
 ## 8. launchd job
 
-`agent install` writes `~/Library/LaunchAgents/dev.repoboard.sync.plist`:
+`agent install` writes `~/Library/LaunchAgents/dev.pinax.sync.plist`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -403,10 +424,10 @@ How GitHub's GraphQL API reports each case needs testing with real orgs. That's 
   "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key>             <string>dev.repoboard.sync</string>
+  <key>Label</key>             <string>dev.pinax.sync</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/you/.cargo/bin/repoboard</string>
+    <string>/Users/you/.cargo/bin/pinax</string>
     <string>sync</string>
     <string>--gh-path</string>
     <string>/opt/homebrew/bin/gh</string>
@@ -458,7 +479,7 @@ src/
   store/         schema, writes, reads
   sync/          tiers, backoff, budget, lock
   tui/           app state, event loop, board, queue, repo, pr
-  config.rs      config.toml and state.toml
+  config.rs      config.toml
   agent.rs       launchd install and status
   doctor.rs
 graphql/         schema.graphql and one file per query
@@ -481,21 +502,19 @@ The TUI is a state struct, a pure `update(state, event)` function and a `draw` f
 |---|---|---|
 | 1 | `sync`, `list`, `doctor` | Every org appears or has an explained status, and real query costs are logged |
 | 2 | `agent install` | Data stays fresh for a day, including sleep and network loss |
-| 3 | Repo board with filters and live updates | The board replaces `list` for daily use |
+| 3 | Repo board with search and live updates | The board replaces `list` for daily use |
 | 4 | Repo and PR drill-down | You can decide whether to review without opening a browser |
-| 5 | Review queue, mutes, polish | v1 |
+| 5 | Review queue, polish | v1 |
 
 Milestone 1 comes first because org access is the biggest unknown.
 
 ## 12. Open questions
 
 1. **Org access errors:** what does GraphQL return for unapproved and SSO-protected orgs? Milestone 1 answers this.
-2. **RE-REVIEW noise:** should it exclude PRs you've already approved? v1 includes them.
-3. **Team requests:** should they count equally in REVIEW? v1 counts them. If your teams are noisy, a separate column may be better.
-4. **Large orgs:** with thousands of repos, the `repos` tier may need a longer interval or an org allowlist.
-5. **Name:** `repoboard` is a placeholder.
 
-## Appendix A: Review queue query
+## Appendix A: Queries
+
+### Review queue
 
 ```graphql
 query Inbox($direct: String!, $requested: String!, $reviewed: String!, $mine: String!) {
@@ -526,17 +545,125 @@ fragment PrPage on SearchResultItemConnection {
 
 If a search has more than 50 results, `sync` fetches further pages for that search alone.
 
+### Repos
+
+```graphql
+query Repos($after: String) {
+  rateLimit { cost remaining resetAt }
+  viewer {
+    login
+    repositories(
+      first: 50, after: $after, isArchived: false
+      affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]
+      ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]
+    ) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        id nameWithOwner isFork visibility pushedAt
+        owner { __typename login }
+        pullRequests(states: OPEN) { totalCount }
+        issues(states: OPEN) { totalCount }
+        defaultBranchRef { target { __typename ... on Commit { statusCheckRollup { state } } } }
+      }
+    }
+  }
+}
+```
+
+### Orgs
+
+```graphql
+query Orgs($after: String) {
+  rateLimit { cost remaining resetAt }
+  viewer {
+    organizations(first: 100, after: $after) {
+      pageInfo { hasNextPage endCursor }
+      nodes { login repositories(first: 1) { totalCount } }
+    }
+  }
+}
+```
+
+### Repo PRs
+
+```graphql
+query RepoPrs($id: ID!, $after: String) {
+  rateLimit { cost remaining resetAt }
+  node(id: $id) {
+    __typename
+    ... on Repository {
+      pullRequests(first: 50, after: $after, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id number title url isDraft createdAt updatedAt
+          additions deletions headRefOid reviewDecision
+          author { __typename login }
+          statusCheckRollup { state }
+          viewerLatestReview { state submittedAt commit { oid } }
+        }
+      }
+    }
+  }
+}
+```
+
+### PR detail
+
+```graphql
+query PrDetail($id: ID!) {
+  rateLimit { cost remaining resetAt }
+  node(id: $id) {
+    __typename
+    ... on PullRequest {
+      body
+      latestReviews(first: 50) {
+        totalCount
+        nodes { state submittedAt author { __typename login } body }
+      }
+      reviewThreads(last: 50) {
+        totalCount
+        nodes {
+          isResolved isOutdated path line
+          comments(first: 10) { totalCount nodes { author { __typename login } body createdAt } }
+        }
+      }
+      files(first: 100) {
+        totalCount
+        nodes { path additions deletions changeType }
+      }
+      statusCheckRollup {
+        state
+        contexts(first: 100) {
+          totalCount
+          nodes {
+            __typename
+            ... on CheckRun { name status conclusion }
+            ... on StatusContext { context state }
+          }
+        }
+      }
+    }
+  }
+}
+```
+
 ## Appendix B: What has been tested
 
 **Tested in a throwaway project on Linux:**
 
-- All five planned queries (queue, repos, repo PRs, PR detail, orgs) are valid against GitHub's published schema and compile with `graphql_client`.
 - The listed crates resolve and build together. A clean debug build took about a minute, and a rebuild about a second.
 - A reader kept its snapshot while a writer committed in WAL mode, and `data_version` changed after the commit.
 - A second file handle couldn't take the file lock while the first held it.
-- The schema loads, the stale-write guard rejects older data, and the board query took about 8 ms with 2,000 repos and 10,000 PRs.
+- The stale-write guard rejects older data, and the board query took about 8 ms with 2,000 repos and 10,000 PRs.
 
-**Not tested yet:** live GitHub calls, actual query costs, org access errors, and anything on macOS, including launchd and keychain access.
+**Tested on macOS with one live account (56 active repos, one accessible org):**
+
+- All five queries in Appendix A run without errors. The queue query costs 2 points and the others cost 1 each.
+- The queue query took 3.4–5.2 seconds. The repos query took 4.2–6.0 seconds for 56 repos, which is why its page size is 50.
+- The listed crates build together, the schema and board query load, and the launchd plist parses.
+- `gh auth token` works with an empty environment.
+
+**Not tested yet:** org access errors, compiling the queries with `graphql_client`, and running under launchd, including keychain access from the job.
 
 [search]: https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests
 [limits]: https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api
