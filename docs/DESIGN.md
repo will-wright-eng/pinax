@@ -161,7 +161,7 @@ launchd wakes `sync` every 120 seconds. Each tier runs only if it's due.
 
 A tier counts as due up to 10 seconds early. Otherwise, small timer drift would make a 120-second tier skip every other run.
 
-These intervals are fixed in v1.
+These intervals are fixed in v1, except that `orgs` also runs whenever a sync may have missed rows, and with every queue sync while an org is blocked. That way, access warnings appear and clear quickly.
 
 The `repos` tier covers repos you own, repos in your orgs and repos where you're a collaborator. Its query must set both `affiliations` and `ownerAffiliations` to `OWNER`, `COLLABORATOR` and `ORGANIZATION_MEMBER`. Without `ownerAffiliations`, GitHub leaves out org repos.
 
@@ -194,6 +194,8 @@ The `reviewed` search is necessary because GitHub drops a PR from `review-reques
 5. Write the tier in **one transaction**: upsert rows, remove missing ones, and update `sync_state`.
 6. Exit. A 90-second deadline covers the whole run, because launchd won't start a second copy while one is still running.
 
+The deadline never kills `gh`. A token refresh replaces the stored login, and interrupting it can log you out ([manual][token]). `gh` runs in its own process group, so it also survives Ctrl-C and launchd's cleanup. At the deadline, `sync` just stops waiting for it.
+
 Targeted syncs skip the lock but still check `rate_limit`, so drilling in never waits for a scheduled sync. The stale-write guard in section 6.3 makes the overlap safe.
 
 ### 5.4 Rate limits
@@ -217,7 +219,7 @@ The budget is shared with `gh` and anything else using the same login, so `sync`
 | 250–999 | Queue tier and drill-ins only |
 | Under 250 | Nothing until `resetAt` |
 
-The single-row `rate_limit` table carries this state between runs. Every sync, including targeted ones, reads it before calling GitHub and updates it after each response. Once `reset_at` has passed, the stored `remaining` is ignored.
+The single-row `rate_limit` table carries this state between runs. Every sync, including targeted ones, reads it before calling GitHub and updates it from the headers of each response. Once `reset_at` has passed, the stored `remaining` is ignored.
 
 ### 5.5 Failures
 
@@ -226,9 +228,12 @@ The single-row `rate_limit` table carries this state between runs. Every sync, i
 | Offline or DNS error | Keep the data, retry on the next tick |
 | 401 | Get a new token once, then record an auth error |
 | 403 or 429 with `retry-after` | Set `blocked_until` from the header |
-| Rate limited without the header | Set `blocked_until` at least 1 minute ahead, doubling up to 1 hour |
+| Rate limited without the header, which can arrive as a 200 | Set `blocked_until` at least 1 minute ahead, doubling up to 1 hour |
 | 502 or 504 | Halve the page size and retry once |
 | 200 with an `errors` array | Treat as incomplete: upsert what arrived. If the error names an org, keep that org's rows and clean up the rest. Otherwise, delete nothing |
+| An error inside a row that did arrive | Log it. No rows are missing, so clean up as usual |
+
+Offline and token errors end the run, because the other tiers would fail the same way.
 
 Backoff has to be stored in the database, because a one-shot process remembers nothing between runs. Rate-limit backoff goes in `rate_limit`, which applies to every sync, and other tier failures go in `sync_state`.
 
@@ -279,7 +284,7 @@ If an error is tied to one org, the same removals run but skip that org's rows, 
 
 PRs with no reason that haven't been fetched for 24 hours are also removed.
 
-The exception for repos matters because you can be asked to review in a repo that isn't in your own repo list. In that case, the queue sync adds the repo row, with `open_prs` left empty. It only inserts rows that don't exist. The `repos` tier owns all updates to existing ones, because the queue query doesn't return PR counts, issue counts or CI state.
+The exception for repos matters because you can be asked to review in a repo that isn't in your own repo list. In that case, the queue sync adds the repo row, with `open_prs` left empty, and keeps it up to date. Once the `repos` tier has fetched a row, that tier owns all updates to it, because the queue query doesn't return PR counts, issue counts or CI state.
 
 ### 6.5 Schema
 
@@ -296,7 +301,7 @@ CREATE TABLE repo (
   visibility     TEXT NOT NULL,
   is_fork        INTEGER NOT NULL,
   pushed_at      INTEGER,
-  open_prs       INTEGER,                    -- NULL: not yet fetched
+  open_prs       INTEGER,                    -- NULL: never fetched by the repos tier
   open_issues    INTEGER,
   ci_state       TEXT,
   fetched_at     INTEGER NOT NULL,
@@ -333,7 +338,7 @@ CREATE TABLE pr_reason (
 
 CREATE TABLE pr_detail (
   pr_id       TEXT PRIMARY KEY REFERENCES pr(id) ON DELETE CASCADE,
-  json        TEXT NOT NULL,                 -- body, reviews, threads, files, checks
+  json        TEXT NOT NULL,                 -- the PullRequest node from pr_detail.graphql
   fetched_at  INTEGER NOT NULL
 ) STRICT;
 
@@ -349,7 +354,8 @@ CREATE TABLE rate_limit (
   id             INTEGER PRIMARY KEY CHECK (id = 1),
   remaining      INTEGER,
   reset_at       INTEGER,
-  blocked_until  INTEGER                     -- from retry-after or backoff
+  blocked_until  INTEGER,                    -- from retry-after or backoff
+  backoffs       INTEGER NOT NULL DEFAULT 0  -- rate limits in a row, for doubling
 ) STRICT;
 
 CREATE TABLE org_access (
@@ -412,7 +418,15 @@ This is the main correctness risk. An org can restrict OAuth apps ([docs][oauth]
 - `doctor` prints the likely fix for each org.
 - If an error names an org, only that org's rows are protected from deletion. If it can't be tied to one org, that tier deletes nothing.
 
-How GitHub's GraphQL API reports each case needs testing with real orgs. That's part of milestone 1.
+GitHub reports each case differently. This comes from public bug reports, some about projects rather than repos, because the test account has no blocked org:
+
+| Case | What GraphQL returns | Status |
+|---|---|---|
+| OAuth apps restricted | The org is listed and its counts look normal, but each private item is an error that names the org ([1][restricted1], [2][restricted2]) | `denied` |
+| SSO needed | Errors with `saml_failure` that never name the org. They replace hidden search results ([3][sso1]), and null the whole org once a list such as its repos is requested ([4][sso2]) | `sso` |
+| Anything else, such as an IP allow list | Another error | `unknown` |
+
+The `Orgs` query therefore asks for one private repo per org, to trigger the error, and fetches the org names separately, so they survive it. Other tiers tie their unnamed SSO errors to the orgs marked `sso`. If none is marked yet, they delete nothing.
 
 ## 8. launchd job
 
@@ -466,7 +480,7 @@ It's a LaunchAgent, not a LaunchDaemon, because it must run in your login sessio
 
 File locking uses the standard library's `File::try_lock`.
 
-`graphql_client` was chosen over `cynic` because queries stay in plain `.graphql` files that can be pasted into GitHub's explorer. It checks them against a vendored copy of GitHub's schema at compile time.
+`graphql_client` was chosen over `cynic` because queries stay in plain `.graphql` files that can be pasted into GitHub's explorer. It checks them against a vendored copy of [GitHub's schema][schema] at compile time.
 
 ### Modules
 
@@ -479,6 +493,7 @@ src/
   store/         schema, writes, reads
   sync/          tiers, backoff, budget, lock
   tui/           app state, event loop, board, queue, repo, pr
+  list.rs        board and queue as text or JSON
   config.rs      config.toml
   agent.rs       launchd install and status
   doctor.rs
@@ -510,20 +525,24 @@ Milestone 1 comes first because org access is the biggest unknown.
 
 ## 12. Open questions
 
-1. **Org access errors:** what does GraphQL return for unapproved and SSO-protected orgs? Milestone 1 answers this.
+1. **Org access errors:** does a real blocked org behave as section 7 describes? `sync.log` keeps every GraphQL error in full, so the first one will show.
 
 ## Appendix A: Queries
 
 ### Review queue
 
 ```graphql
-query Inbox($direct: String!, $requested: String!, $reviewed: String!, $mine: String!) {
+query Inbox($first: Int!, $direct: String!, $requested: String!, $reviewed: String!, $mine: String!) {
   rateLimit { cost remaining resetAt }
   viewer { login }
-  direct: search(type: ISSUE, first: 50, query: $direct) { ...PrPage }
-  requested: search(type: ISSUE, first: 50, query: $requested) { ...PrPage }
-  reviewed: search(type: ISSUE, first: 50, query: $reviewed) { ...PrPage }
-  mine: search(type: ISSUE, first: 50, query: $mine) { ...PrPage }
+  direct: search(type: ISSUE, first: $first, query: $direct) { ...PrPage }
+  requested: search(type: ISSUE, first: $first, query: $requested) { ...PrPage }
+  reviewed: search(type: ISSUE, first: $first, query: $reviewed) { ...PrPage }
+  mine: search(type: ISSUE, first: $first, query: $mine) { ...PrPage }
+}
+query InboxPage($first: Int!, $after: String!, $query: String!) {
+  rateLimit { cost remaining resetAt }
+  search(type: ISSUE, first: $first, after: $after, query: $query) { ...PrPage }
 }
 fragment PrPage on SearchResultItemConnection {
   issueCount
@@ -543,17 +562,17 @@ fragment PrPage on SearchResultItemConnection {
 }
 ```
 
-If a search has more than 50 results, `sync` fetches further pages for that search alone.
+`$first` is 50, and is halved after a timeout. If a search has more results than that, `InboxPage` fetches further pages for that search alone.
 
 ### Repos
 
 ```graphql
-query Repos($after: String) {
+query Repos($first: Int!, $after: String) {
   rateLimit { cost remaining resetAt }
   viewer {
     login
     repositories(
-      first: 50, after: $after, isArchived: false
+      first: $first, after: $after, isArchived: false
       affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]
       ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]
     ) {
@@ -573,12 +592,15 @@ query Repos($after: String) {
 ### Orgs
 
 ```graphql
-query Orgs($after: String) {
+query Orgs($first: Int!, $after: String) {
   rateLimit { cost remaining resetAt }
   viewer {
-    organizations(first: 100, after: $after) {
+    names: organizations(first: $first, after: $after) {
       pageInfo { hasNextPage endCursor }
-      nodes { login repositories(first: 1) { totalCount } }
+      nodes { login }
+    }
+    access: organizations(first: $first, after: $after) {
+      nodes { repositories(first: 1, privacy: PRIVATE) { nodes { id } } }
     }
   }
 }
@@ -587,12 +609,12 @@ query Orgs($after: String) {
 ### Repo PRs
 
 ```graphql
-query RepoPrs($id: ID!, $after: String) {
+query RepoPrs($id: ID!, $first: Int!, $after: String) {
   rateLimit { cost remaining resetAt }
   node(id: $id) {
     __typename
     ... on Repository {
-      pullRequests(first: 50, after: $after, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) {
+      pullRequests(first: $first, after: $after, states: OPEN, orderBy: { field: UPDATED_AT, direction: DESC }) {
         pageInfo { hasNextPage endCursor }
         nodes {
           id number title url isDraft createdAt updatedAt
@@ -662,8 +684,11 @@ query PrDetail($id: ID!) {
 - The queue query took 3.4–5.2 seconds. The repos query took 4.2–6.0 seconds for 56 repos, which is why its page size is 50.
 - The listed crates build together, the schema and board query load, and the launchd plist parses.
 - `gh auth token` works with an empty environment.
+- The queries compile with `graphql_client` against the full schema, and a rebuild takes about 1.5 seconds.
+- After a live sync, the DIRECT and MINE groups matched GitHub's REST search exactly.
+- A slow stand-in for `gh` finished its work after Ctrl-C, and after `sync`'s whole process group was killed.
 
-**Not tested yet:** org access errors, compiling the queries with `graphql_client`, and running under launchd, including keychain access from the job.
+**Not tested yet:** a real blocked org, VIA TEAM and RE-REVIEW with live data (the test account had neither), and running under launchd, including keychain access from the job.
 
 [search]: https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests
 [limits]: https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api
@@ -671,3 +696,8 @@ query PrDetail($id: ID!) {
 [token]: https://cli.github.com/manual/gh_auth_token
 [oauth]: https://docs.github.com/en/organizations/managing-oauth-access-to-your-organizations-data/about-oauth-app-access-restrictions
 [sso]: https://docs.github.com/en/enterprise-cloud@latest/authentication/authenticating-with-single-sign-on/authorizing-an-app-for-single-sign-on
+[schema]: https://docs.github.com/public/fpt/schema.docs.graphql
+[restricted1]: https://github.com/ahrenatechnology/ahrena-console/issues/340
+[restricted2]: https://github.com/octokit/octokit.graphql.net/issues/134
+[sso1]: https://github.com/cli/cli/issues/5587
+[sso2]: https://github.com/stablyai/orca/issues/84689

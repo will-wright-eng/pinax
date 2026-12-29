@@ -1,0 +1,35 @@
+query PrDetail($id: ID!) {
+  rateLimit { cost remaining resetAt }
+  node(id: $id) {
+    __typename
+    ... on PullRequest {
+      body
+      latestReviews(first: 50) {
+        totalCount
+        nodes { state submittedAt author { __typename login } body }
+      }
+      reviewThreads(last: 50) {
+        totalCount
+        nodes {
+          isResolved isOutdated path line
+          comments(first: 10) { totalCount nodes { author { __typename login } body createdAt } }
+        }
+      }
+      files(first: 100) {
+        totalCount
+        nodes { path additions deletions changeType }
+      }
+      statusCheckRollup {
+        state
+        contexts(first: 100) {
+          totalCount
+          nodes {
+            __typename
+            ... on CheckRun { name status conclusion }
+            ... on StatusContext { context state }
+          }
+        }
+      }
+    }
+  }
+}

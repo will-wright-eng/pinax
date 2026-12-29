@@ -1,0 +1,30 @@
+query Inbox($first: Int!, $direct: String!, $requested: String!, $reviewed: String!, $mine: String!) {
+  rateLimit { cost remaining resetAt }
+  viewer { login }
+  direct: search(type: ISSUE, first: $first, query: $direct) { ...PrPage }
+  requested: search(type: ISSUE, first: $first, query: $requested) { ...PrPage }
+  reviewed: search(type: ISSUE, first: $first, query: $reviewed) { ...PrPage }
+  mine: search(type: ISSUE, first: $first, query: $mine) { ...PrPage }
+}
+
+query InboxPage($first: Int!, $after: String!, $query: String!) {
+  rateLimit { cost remaining resetAt }
+  search(type: ISSUE, first: $first, after: $after, query: $query) { ...PrPage }
+}
+
+fragment PrPage on SearchResultItemConnection {
+  issueCount
+  pageInfo { hasNextPage endCursor }
+  nodes {
+    __typename
+    ... on PullRequest {
+      id number title url isDraft createdAt updatedAt
+      additions deletions changedFiles headRefOid reviewDecision
+      author { __typename login }
+      repository { id nameWithOwner isArchived isFork visibility pushedAt owner { __typename login } }
+      statusCheckRollup { state }
+      viewerLatestReview { state submittedAt commit { oid } }
+      reviewRequests(first: 10) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { combinedSlug } } } }
+    }
+  }
+}
