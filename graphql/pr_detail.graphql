@@ -3,7 +3,7 @@ query PrDetail($id: ID!) {
   node(id: $id) {
     __typename
     ... on PullRequest {
-      body
+      state body
       latestReviews(first: 50) {
         totalCount
         nodes { state submittedAt author { __typename login } body }

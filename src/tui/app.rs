@@ -1,45 +1,63 @@
 use ratatui::crossterm::event::{Event, KeyCode, KeyModifiers};
-use ratatui::widgets::TableState;
-use tui_input::Input;
-use tui_input::backend::crossterm::EventHandler;
 
-use crate::store::BoardRow;
+use super::list::List;
+use crate::github::queries::PrDetailNode;
+use crate::store::{BoardRow, PrRow};
 
-#[derive(Default)]
 pub struct App {
     pub active_days: u32,
-    pub rows: Vec<BoardRow>,
-    pub synced_at: Option<i64>,
     pub warnings: Vec<String>,
     pub sync_error: Option<String>,
+    pub is_syncing: bool,
     pub is_outdated: bool,
-    pub search: Input,
-    pub is_typing: bool,
     pub shows_help: bool,
-    pub table: TableState,
-    selected: Option<String>,
+    pub board: List<BoardRow>,
+    pub synced_at: Option<i64>,
+    pub repo: Option<RepoView>,
+    pub pr: Option<PrView>,
+}
+
+pub struct RepoView {
+    pub id: String,
+    pub name: String,
+    pub prs: List<PrRow>,
+    pub synced_at: Option<i64>,
+}
+
+pub struct PrView {
+    pub row: PrRow,
+    pub detail: Option<PrDetailNode>,
+    pub synced_at: Option<i64>,
+    pub scroll: usize,
+    pub height: usize,
+    pub is_expanded: bool,
 }
 
 #[derive(Debug, PartialEq)]
 pub enum Effect {
     Quit,
     Open(String),
+    /// Another level is on screen now and needs its data.
+    Load,
 }
+
+/// What a targeted sync should refresh, as arguments for `pinax sync`.
+pub type Target = [String; 2];
 
 impl App {
     pub fn new(active_days: u32) -> Self {
         Self {
             active_days,
-            ..Default::default()
+            warnings: Vec::new(),
+            sync_error: None,
+            is_syncing: false,
+            is_outdated: false,
+            shows_help: false,
+            board: List::new(),
+            synced_at: None,
+            repo: None,
+            pr: None,
         }
-    }
-
-    pub fn load(&mut self, rows: Vec<BoardRow>, synced_at: Option<i64>, warnings: Vec<String>) {
-        self.rows = rows;
-        self.synced_at = synced_at;
-        self.warnings = warnings;
-        self.sync_error = None;
-        self.keep_selection(self.table.selected().unwrap_or(0));
     }
 
     pub fn update(&mut self, event: &Event) -> Option<Effect> {
@@ -51,60 +69,104 @@ impl App {
             self.shows_help = false;
             return None;
         }
-        match key.code {
-            KeyCode::Down => self.step(1),
-            KeyCode::Up => self.step(-1),
+        if !self.is_typing() {
+            match key.code {
+                KeyCode::Char('q') => return Some(Effect::Quit),
+                KeyCode::Char('b') => return self.url().map(Effect::Open),
+                KeyCode::Char('?') => {
+                    self.shows_help = true;
+                    return None;
+                }
+                _ => {}
+            }
+        }
+        if self.pr.is_some() {
+            self.update_pr(key.code)
+        } else if self.repo.is_some() {
+            self.update_repo(event, key.code)
+        } else {
+            self.update_board(event, key.code)
+        }
+    }
+
+    fn update_board(&mut self, event: &Event, key: KeyCode) -> Option<Effect> {
+        if self.board.handle(event, key) || key != KeyCode::Enter {
+            return None;
+        }
+        let row = self.board.selected()?;
+        self.repo = Some(RepoView {
+            id: row.id.clone(),
+            name: row.name.clone(),
+            prs: List::new(),
+            synced_at: None,
+        });
+        Some(Effect::Load)
+    }
+
+    fn update_repo(&mut self, event: &Event, key: KeyCode) -> Option<Effect> {
+        let prs = &mut self.repo.as_mut()?.prs;
+        if prs.handle(event, key) {
+            return None;
+        }
+        match key {
+            KeyCode::Esc => self.repo = None,
+            KeyCode::Enter => {
+                self.pr = Some(PrView {
+                    row: prs.selected()?.clone(),
+                    detail: None,
+                    synced_at: None,
+                    scroll: 0,
+                    height: 0,
+                    is_expanded: false,
+                });
+            }
+            _ => return None,
+        }
+        Some(Effect::Load)
+    }
+
+    fn update_pr(&mut self, key: KeyCode) -> Option<Effect> {
+        let view = self.pr.as_mut()?;
+        match key {
+            KeyCode::Down | KeyCode::Char('j') => view.scroll += 1,
+            KeyCode::Up | KeyCode::Char('k') => view.scroll = view.scroll.saturating_sub(1),
+            KeyCode::PageDown => view.scroll += view.height,
+            KeyCode::PageUp => view.scroll = view.scroll.saturating_sub(view.height),
+            KeyCode::Enter => view.is_expanded = !view.is_expanded,
             KeyCode::Esc => {
-                self.is_typing = false;
-                self.search.reset();
-                self.keep_selection(0);
-            }
-            KeyCode::Enter => self.is_typing = false,
-            _ if self.is_typing => {
-                self.search.handle_event(event);
-                self.keep_selection(0);
-            }
-            KeyCode::Char('j') => self.step(1),
-            KeyCode::Char('k') => self.step(-1),
-            KeyCode::Char('/') => self.is_typing = true,
-            KeyCode::Char('?') => self.shows_help = true,
-            KeyCode::Char('q') => return Some(Effect::Quit),
-            KeyCode::Char('b') => {
-                let url = format!("https://github.com/{}", self.selected_row()?.name);
-                return Some(Effect::Open(url));
+                self.pr = None;
+                return Some(Effect::Load);
             }
             _ => {}
         }
         None
     }
 
-    pub fn visible(&self) -> impl Iterator<Item = &BoardRow> {
-        let search = self.search.value().to_lowercase();
-        let matches = move |row: &&BoardRow| row.name.to_lowercase().contains(&search);
-        self.rows.iter().filter(matches)
-    }
-
-    fn step(&mut self, by: isize) {
-        let at = self.table.selected().unwrap_or(0);
-        self.select(at.saturating_add_signed(by));
-    }
-
-    /// Follows the selected repo to its new row, or falls back to a row number if it's gone.
-    fn keep_selection(&mut self, fallback: usize) {
-        let id = self.selected.as_ref();
-        let at = self.visible().position(|row| Some(&row.id) == id);
-        self.select(at.unwrap_or(fallback));
-    }
-
-    fn select(&mut self, at: usize) {
-        let last = self.visible().count().checked_sub(1);
-        self.table.select(last.map(|last| at.min(last)));
-        if let Some(row) = self.selected_row() {
-            self.selected = Some(row.id.clone());
+    fn is_typing(&self) -> bool {
+        match (&self.pr, &self.repo) {
+            (Some(_), _) => false,
+            (None, Some(repo)) => repo.prs.is_typing,
+            (None, None) => self.board.is_typing,
         }
     }
 
-    fn selected_row(&self) -> Option<&BoardRow> {
-        self.visible().nth(self.table.selected()?)
+    fn url(&self) -> Option<String> {
+        match (&self.pr, &self.repo) {
+            (Some(pr), _) => Some(pr.row.url.clone()),
+            (None, Some(repo)) => Some(repo.prs.selected()?.url.clone()),
+            (None, None) => Some(format!(
+                "https://github.com/{}",
+                self.board.selected()?.name
+            )),
+        }
+    }
+
+    /// The level on screen, if it has its own sync, and the age of its data.
+    pub fn target(&self) -> Option<(Target, Option<i64>)> {
+        match (&self.pr, &self.repo) {
+            (Some(pr), _) => Some((["--pr".into(), pr.row.id.clone()], pr.synced_at)),
+            (None, Some(repo)) => Some((["--repo".into(), repo.id.clone()], repo.synced_at)),
+            (None, None) => None,
+        }
     }
 }

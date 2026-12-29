@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use crate::config::Config;
 use crate::domain::{Tier, one_line};
-use crate::store::{BoardRow, QueueRow, Store};
+use crate::store::{BoardRow, PrRow, Store};
 
 pub fn board(store: &Store, config: &Config, json: bool, now: i64) -> Result<String> {
     let rows = store.board(config.pushed_since(now))?;
@@ -39,24 +39,23 @@ fn board_table(rows: &[BoardRow], now: i64) -> String {
     out
 }
 
-fn queue_table(rows: &[QueueRow], now: i64) -> String {
-    let pr = |row: &QueueRow| format!("{}#{}", row.name, row.number);
-    let author = |row: &QueueRow| row.author.clone().unwrap_or_else(|| "ghost".into());
+fn queue_table(rows: &[PrRow], now: i64) -> String {
+    let pr = |row: &PrRow| format!("{}#{}", row.name, row.number);
+    let author = |row: &PrRow| row.author.clone().unwrap_or_else(|| "ghost".into());
     let pr_width = rows.iter().map(|row| pr(row).len()).max().unwrap_or(0);
     let author_width = rows.iter().map(|row| author(row).len()).max().unwrap_or(0);
 
     let mut out = String::new();
     let mut group = "";
     for row in rows {
-        if group != row.reason {
-            group = &row.reason;
+        let reason = row.reason.as_deref().unwrap_or_default();
+        if group != reason {
+            group = reason;
             let _ = writeln!(out, "{}", heading(group));
         }
-        let teams = row.teams.iter().filter_map(Value::as_array).flatten();
-        let teams: Vec<_> = teams.filter_map(Value::as_str).collect();
-        let teams = match teams[..] {
-            [] => String::new(),
-            _ => format!("  ({})", teams.join(", ")),
+        let teams = match teams(row) {
+            teams if teams.is_empty() => teams,
+            teams => format!("  ({teams})"),
         };
         let _ = writeln!(
             out,
@@ -71,7 +70,13 @@ fn queue_table(rows: &[QueueRow], now: i64) -> String {
     out
 }
 
-fn heading(reason: &str) -> &str {
+pub fn teams(row: &PrRow) -> String {
+    let teams = row.teams.iter().filter_map(Value::as_array).flatten();
+    let teams: Vec<_> = teams.filter_map(Value::as_str).collect();
+    teams.join(", ")
+}
+
+pub fn heading(reason: &str) -> &'static str {
     match reason {
         "direct" => "DIRECT",
         "team" => "VIA TEAM",
@@ -175,8 +180,9 @@ oss/a-longer-name       3     1     -      -
 
     #[test]
     fn queue_groups_by_reason_and_names_the_teams() {
-        let row = |reason: &str, number, title: &str, teams| QueueRow {
-            reason: reason.into(),
+        let row = |reason: &str, number, title: &str, teams| PrRow {
+            id: String::new(),
+            reason: Some(reason.into()),
             teams,
             name: "acme/api".into(),
             number,
@@ -185,6 +191,11 @@ oss/a-longer-name       3     1     -      -
             author: None,
             title: title.into(),
             fetched_at: NOW,
+            url: String::new(),
+            is_draft: false,
+            additions: 0,
+            deletions: 0,
+            review_decision: None,
         };
         let rows = [
             row("direct", 7, "Fix\u{1b}[2J it", None),

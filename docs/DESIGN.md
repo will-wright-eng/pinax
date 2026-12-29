@@ -120,6 +120,8 @@ PR detail is one request with no paging:
 
 When a section is cut off, it says so, for example "50 of 120, press `b` for the rest".
 
+Descriptions and comments drop HTML tags and comments. `<details>` blocks start collapsed, as on GitHub, and `Enter` shows them. A merged or closed PR says so at the top. On the PR list, `/` matches the number, title and author.
+
 ### 4.3 Review queue
 
 `Tab` switches from the board to a list of PRs across all repos, grouped by reason. It uses the same data and the same `/` search.
@@ -141,10 +143,11 @@ A PR can have several reasons. The queue shows it once, under the first that app
 | `Enter` | Drill in | `b` | Open in browser |
 | `Esc` | Go back | `?` | Help |
 | `Tab` | Board or queue | `q` | Quit |
+| `PgUp` `PgDn` | Scroll a PR by a page | | |
 
 ### 4.5 Live updates
 
-The TUI checks SQLite's `PRAGMA data_version` once a second on a long-lived connection. The value changes when another process commits, and the TUI then reloads the current view. The selection follows the item's ID, not its row number, so a refresh never moves the cursor to a different item.
+The TUI checks SQLite's `PRAGMA data_version` once a second on a long-lived connection. The value changes when another process commits, and the TUI then reloads the current view. The selection follows the item's ID, not its row number, so a refresh never moves the cursor to a different item. While a sync it started is running, the TUI checks five times a second.
 
 ## 5. Sync
 
@@ -497,7 +500,7 @@ src/
   domain.rs      Repo, Pr, Reason and ReviewState; no I/O
   store/         schema, writes, reads
   sync/          tiers, backoff, budget, lock
-  tui/           app state, event loop, board, queue, repo, pr
+  tui/           app state, event loop, board, queue, repo, pr, markdown
   list.rs        board and queue as text or JSON
   config.rs      config.toml
   agent.rs       launchd install and status
@@ -642,7 +645,7 @@ query PrDetail($id: ID!) {
   node(id: $id) {
     __typename
     ... on PullRequest {
-      body
+      state body
       latestReviews(first: 50) {
         totalCount
         nodes { state submittedAt author { __typename login } body }
@@ -694,6 +697,7 @@ query PrDetail($id: ID!) {
 - A slow stand-in for `gh` finished its work after Ctrl-C, and after `sync`'s whole process group was killed.
 - The installed launchd job syncs, and `gh` can read the keychain from it. launchd counts the 120 seconds from the end of a run, so runs start about 124 seconds apart and are never early.
 - The board shows commits from other processes within about a second and keeps its cursor on the same repo. With it open, 9,000 commits left the SQLite log at 4 MB, and idling used about 0.5% of a CPU.
+- After `Enter`, a repo's 18 PRs arrived in about 2 seconds and a PR's details in about 1. Scrolling a 65 KB description takes about 1 ms per step.
 
 **Not tested yet:** a real blocked org, VIA TEAM and RE-REVIEW with live data (the test account had neither), and a full day under launchd with sleep and network loss.
 

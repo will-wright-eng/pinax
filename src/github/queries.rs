@@ -14,8 +14,12 @@ type GitObjectID = String;
 type URI = String;
 
 // Plain strings, so a value GitHub adds later is stored instead of failing the sync.
+type CheckConclusionState = String;
+type CheckStatusState = String;
+type PatchStatus = String;
 type PullRequestReviewDecision = String;
 type PullRequestReviewState = String;
+type PullRequestState = String;
 type RepositoryVisibility = String;
 type StatusState = String;
 
@@ -28,8 +32,12 @@ macro_rules! operation {
             query_path = $file,
             fragments_other_variant = "true",
             extern_enums(
+                "CheckConclusionState",
+                "CheckStatusState",
+                "PatchStatus",
                 "PullRequestReviewDecision",
                 "PullRequestReviewState",
+                "PullRequestState",
                 "RepositoryVisibility",
                 "StatusState"
             )
@@ -44,6 +52,10 @@ operation!(Repos, "graphql/repos.graphql");
 operation!(Orgs, "graphql/orgs.graphql");
 operation!(RepoPrs, "graphql/repo_prs.graphql");
 operation!(PrDetail, "graphql/pr_detail.graphql");
+
+pub use pr_detail::PrDetailNode;
+pub use pr_detail::PrDetailNodeOnPullRequest as PrDetailFields;
+pub use pr_detail::PrDetailNodeOnPullRequestStatusCheckRollupContextsNodes as CheckNode;
 
 #[derive(Deserialize)]
 pub struct SearchPage {

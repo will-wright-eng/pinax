@@ -57,7 +57,7 @@ impl Store {
         self.strings("SELECT name FROM repo ORDER BY name")
     }
 
-    fn prs(&self) -> Vec<String> {
+    fn titles(&self) -> Vec<String> {
         self.strings("SELECT title FROM pr ORDER BY number")
     }
 }
@@ -78,11 +78,11 @@ fn an_older_answer_never_replaces_a_newer_one() {
     store
         .write_repo_prs("R_acme/api", &titled("old"), 199, true)
         .unwrap();
-    assert_eq!(store.prs(), ["new"]);
+    assert_eq!(store.titles(), ["new"]);
     store
         .write_repo_prs("R_acme/api", &titled("same second"), 200, true)
         .unwrap();
-    assert_eq!(store.prs(), ["same second"]);
+    assert_eq!(store.titles(), ["same second"]);
 }
 
 #[test]
@@ -195,11 +195,11 @@ fn a_repo_sync_drops_closed_prs_but_not_newer_ones() {
     store
         .write_repo_prs("R_acme/api", &[pr("acme/api", 2)], 200, false)
         .unwrap();
-    assert_eq!(store.prs(), ["Change 1", "Change 2", "Change 3"]);
+    assert_eq!(store.titles(), ["Change 1", "Change 2", "Change 3"]);
     store
         .write_repo_prs("R_acme/api", &[pr("acme/api", 2)], 200, true)
         .unwrap();
-    assert_eq!(store.prs(), ["Change 2", "Change 3"]);
+    assert_eq!(store.titles(), ["Change 2", "Change 3"]);
 }
 
 #[test]
@@ -207,9 +207,9 @@ fn unqueued_prs_expire_after_a_day() {
     let (_dir, mut store) = empty();
     store.sync_queue(&direct(vec![hit("acme/api", 1)]), 100);
     store.sync_queue(&Queue::default(), 100 + DAY);
-    assert_eq!(store.prs(), ["Change 1"]);
+    assert_eq!(store.titles(), ["Change 1"]);
     store.sync_queue(&Queue::default(), 101 + DAY);
-    assert_eq!(store.prs(), [""; 0]);
+    assert_eq!(store.titles(), [""; 0]);
 }
 
 #[test]
@@ -381,10 +381,52 @@ fn the_queue_lists_each_pr_once_under_its_first_reason() {
     );
 
     let queue = store.queue().unwrap();
-    let rows: Vec<_> = queue.iter().map(|row| (row.number, &*row.reason)).collect();
-    assert_eq!(rows, [(1, "direct"), (2, "team"), (3, "mine")]);
+    let rows: Vec<_> = queue
+        .iter()
+        .map(|row| (row.number, row.reason.as_deref()))
+        .collect();
+    let expected = [(1, "direct"), (2, "team"), (3, "mine")];
+    assert_eq!(rows, expected.map(|(pr, reason)| (pr, Some(reason))));
     assert_eq!(
         queue[1].teams,
         Some(serde_json::json!(["acme/core", "acme/web"]))
     );
+}
+
+#[test]
+fn a_repo_lists_all_its_prs_with_yours_first() {
+    let (_dir, mut store) = empty();
+    let updated = |number, at| {
+        let mut pr = pr("acme/api", number);
+        pr.updated_at = at;
+        pr
+    };
+    store.sync_queue(
+        &Queue {
+            mine: vec![hit("acme/api", 1)],
+            ..direct(vec![hit("acme/api", 2), hit("acme/web", 9)])
+        },
+        100,
+    );
+    let prs = [1, 2, 3, 4].map(|number| updated(number, number));
+    store.write_repo_prs("R_acme/api", &prs, 200, true).unwrap();
+
+    let numbers = |rows: Vec<PrRow>| -> Vec<_> { rows.iter().map(|row| row.number).collect() };
+    assert_eq!(numbers(store.repo_prs("R_acme/api").unwrap()), [2, 1, 4, 3]);
+    assert_eq!(store.prs_fetched_at("R_acme/api").unwrap(), Some(200));
+    assert_eq!(store.prs_fetched_at("R_acme/web").unwrap(), None);
+    assert_eq!(store.pr("PR_acme/api#3").unwrap().unwrap().reason, None);
+    assert!(store.pr("PR_gone").unwrap().is_none());
+    assert_eq!(numbers(store.queue().unwrap()), [9, 2, 1]);
+}
+
+#[test]
+fn keeps_the_newest_pr_detail() {
+    let (_dir, mut store) = empty();
+    store.sync_queue(&direct(vec![hit("acme/api", 1)]), 100);
+    assert_eq!(store.pr_detail("PR_acme/api#1").unwrap(), None);
+    store.write_pr_detail("PR_acme/api#1", "new", 200).unwrap();
+    store.write_pr_detail("PR_acme/api#1", "old", 199).unwrap();
+    let detail = store.pr_detail("PR_acme/api#1").unwrap();
+    assert_eq!(detail, Some(("new".into(), 200)));
 }

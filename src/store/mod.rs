@@ -8,7 +8,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
-pub use read::{BoardRow, QueueRow, RateLimit};
+pub use read::{BoardRow, PrRow, RateLimit};
 pub use write::Batch;
 
 const SCHEMA_VERSION: i64 = 1;
