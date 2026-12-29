@@ -86,8 +86,8 @@ fn run(command: Command) -> Result<bool> {
     let paths = Paths::new()?;
     match command {
         Command::Sync { repo, pr, gh_path } => {
-            paths.create_dirs()?;
-            let mut log = Log::open(&paths.logs.join("sync.log"))?;
+            paths.create_dir()?;
+            let mut log = Log::open(&paths.dir.join("sync.log"))?;
             let result = sync(&paths, &mut log, repo, pr, &gh_path, deadline);
             if let Err(error) = &result {
                 log.write(format!("{error:#}"));
@@ -95,7 +95,7 @@ fn run(command: Command) -> Result<bool> {
             result.map(|()| true)
         }
         Command::List { queue, json } => {
-            let config = Config::load(&paths.config)?;
+            let config = Config::load(&paths.config())?;
             let store = Store::open_read_only(&paths.database())?;
             let text = if queue {
                 list::queue(&store, json, now())?
@@ -107,7 +107,7 @@ fn run(command: Command) -> Result<bool> {
             Ok(true)
         }
         Command::Doctor => {
-            let config = Config::load(&paths.config)?;
+            let config = Config::load(&paths.config())?;
             let report = doctor::run(&paths, &config, now(), deadline)?;
             std::io::stdout().write_all(report.text.as_bytes())?;
             Ok(report.problems == 0)
@@ -136,7 +136,7 @@ fn sync(
     gh_path: &Path,
     deadline: Instant,
 ) -> Result<()> {
-    let lock = File::create(paths.cache.join("sync.lock"))?;
+    let lock = File::create(paths.dir.join("sync.lock"))?;
     if repo.is_none() && pr.is_none() {
         match lock.try_lock() {
             Ok(()) => {}

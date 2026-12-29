@@ -83,7 +83,7 @@ fn check_orgs(report: &mut Report, store: &Store, config: &Config) -> Result<()>
             "denied" => {
                 "open https://github.com/settings/applications, choose GitHub CLI and request access"
             }
-            _ => "see ~/Library/Logs/pinax/sync.log for its answer",
+            _ => "see ~/.config/pinax/sync.log for its answer",
         };
         report.problem(format!("{org}: {problem}, {fix}"));
     }

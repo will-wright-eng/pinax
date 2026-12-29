@@ -36,9 +36,7 @@ impl Config {
 
 pub struct Paths {
     pub home: PathBuf,
-    pub cache: PathBuf,
-    pub logs: PathBuf,
-    pub config: PathBuf,
+    pub dir: PathBuf,
 }
 
 impl Paths {
@@ -49,30 +47,29 @@ impl Paths {
 
     pub fn under(home: PathBuf) -> Self {
         Self {
-            cache: home.join("Library/Caches/pinax"),
-            logs: home.join("Library/Logs/pinax"),
-            config: home.join(".config/pinax/config.toml"),
+            dir: home.join(".config/pinax"),
             home,
         }
+    }
+
+    pub fn config(&self) -> PathBuf {
+        self.dir.join("config.toml")
+    }
+
+    pub fn database(&self) -> PathBuf {
+        self.dir.join("cache.db")
     }
 
     pub fn agent(&self) -> PathBuf {
         self.home.join("Library/LaunchAgents/dev.pinax.sync.plist")
     }
 
-    pub fn database(&self) -> PathBuf {
-        self.cache.join("cache.db")
-    }
-
-    pub fn create_dirs(&self) -> Result<()> {
-        for dir in [&self.cache, &self.logs] {
-            DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(dir)
-                .with_context(|| format!("can't create {}", dir.display()))?;
-        }
-        Ok(())
+    pub fn create_dir(&self) -> Result<()> {
+        DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&self.dir)
+            .with_context(|| format!("can't create {}", self.dir.display()))
     }
 }
 

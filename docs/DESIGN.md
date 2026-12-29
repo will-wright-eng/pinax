@@ -392,9 +392,12 @@ This is the default filter. The TUI applies `/` search to the result in memory.
 
 | Path | Contents | Safe to delete |
 |---|---|---|
-| `~/Library/Caches/pinax/cache.db` | GitHub state | Yes, with the TUI closed |
+| `~/.config/pinax/cache.db` | GitHub state | Yes, with the TUI closed |
 | `~/.config/pinax/config.toml` | Settings you edit | No |
-| `~/Library/Logs/pinax/sync.log` | Sync log, capped at 1 MB | Yes |
+| `~/.config/pinax/sync.log` | Sync log, capped at 1 MB | Yes |
+| `~/.config/pinax/sync.lock` | Keeps scheduled syncs from overlapping | Yes |
+
+Only the binary and the launchd job in section 8 live elsewhere.
 
 ```toml
 # config.toml
@@ -689,8 +692,9 @@ query PrDetail($id: ID!) {
 - The queries compile with `graphql_client` against the full schema, and a rebuild takes about 1.5 seconds.
 - After a live sync, the DIRECT and MINE groups matched GitHub's REST search exactly.
 - A slow stand-in for `gh` finished its work after Ctrl-C, and after `sync`'s whole process group was killed.
+- The installed launchd job syncs, and `gh` can read the keychain from it. launchd counts the 120 seconds from the end of a run, so runs start about 124 seconds apart and are never early.
 
-**Not tested yet:** a real blocked org, VIA TEAM and RE-REVIEW with live data (the test account had neither), and running under launchd, including keychain access from the job.
+**Not tested yet:** a real blocked org, VIA TEAM and RE-REVIEW with live data (the test account had neither), and a full day under launchd with sleep and network loss.
 
 [search]: https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests
 [limits]: https://docs.github.com/en/graphql/overview/rate-limits-and-query-limits-for-the-graphql-api
