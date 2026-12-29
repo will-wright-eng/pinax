@@ -7,7 +7,7 @@ use crate::agent;
 use crate::config::{Config, Paths};
 use crate::domain::Tier;
 use crate::gh;
-use crate::list::{age, org_problem};
+use crate::list::{age, org_problem, synced};
 use crate::store::Store;
 use crate::sync::{Budget, budget};
 
@@ -108,10 +108,7 @@ fn check_data(report: &mut Report, store: &Store, now: i64) -> Result<()> {
     for tier in Tier::ALL {
         let state = store.tier(tier)?;
         let name = tier.name();
-        let synced = match state.last_success_at {
-            Some(at) => format!("synced {} ago", age(now - at)),
-            None => "never synced".into(),
-        };
+        let synced = synced(state.last_success_at, now);
         let is_fresh = |at| now - at <= 3 * tier.interval();
         match state.last_error {
             Some(error) if state.failures == 0 => {

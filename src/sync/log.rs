@@ -1,6 +1,6 @@
 use std::fmt::Display;
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{IsTerminal, Read, Write, stderr};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
@@ -27,7 +27,10 @@ impl Log {
     }
 
     pub fn show(&mut self, text: impl Display) {
-        eprintln!("{text}");
+        // The TUI reads a sync's stderr only once it exits, so a full pipe would hang both.
+        if stderr().is_terminal() {
+            eprintln!("{text}");
+        }
         self.write(text);
     }
 

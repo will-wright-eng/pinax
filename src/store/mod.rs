@@ -54,6 +54,17 @@ impl Store {
         Ok(Self { conn })
     }
 
+    pub fn is_current(&self) -> Result<bool> {
+        Ok(schema_version(&self.conn)? == SCHEMA_VERSION)
+    }
+
+    /// Changes whenever another process commits, as long as this connection stays open.
+    pub fn data_version(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .pragma_query_value(None, "data_version", |row| row.get(0))?)
+    }
+
     fn begin(&mut self) -> Result<Transaction<'_>> {
         Ok(self
             .conn

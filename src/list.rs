@@ -8,7 +8,7 @@ use crate::domain::{Tier, one_line};
 use crate::store::{BoardRow, QueueRow, Store};
 
 pub fn board(store: &Store, config: &Config, json: bool, now: i64) -> Result<String> {
-    let rows = store.board(now - i64::from(config.active_days) * 24 * 60 * 60)?;
+    let rows = store.board(config.pushed_since(now))?;
     if json {
         return Ok(serde_json::to_string_pretty(&rows)? + "\n");
     }
@@ -80,7 +80,7 @@ fn heading(reason: &str) -> &str {
     }
 }
 
-fn ci_mark(state: Option<&str>) -> char {
+pub fn ci_mark(state: Option<&str>) -> char {
     match state {
         Some("SUCCESS") => '✓',
         Some("FAILURE" | "ERROR") => '✗',
@@ -102,22 +102,32 @@ pub fn age(seconds: i64) -> String {
 pub fn footer(store: &Store, now: i64) -> Result<String> {
     let mut out = String::new();
     for tier in [Tier::Queue, Tier::Repos] {
-        let state = store.tier(tier)?;
-        let synced = state.last_success_at.map_or("never synced".into(), |at| {
-            format!("synced {} ago", age(now - at))
-        });
-        let error = state
-            .last_error
-            .filter(|_| state.failures > 0)
-            .map_or(String::new(), |error| format!(" ({error})"));
-        let _ = writeln!(out, "{} {synced}{error}", tier.name());
+        let synced = synced(store.tier(tier)?.last_success_at, now);
+        let _ = writeln!(out, "{} {synced}", tier.name());
     }
-    for (org, status) in store.orgs()? {
-        if let Some(problem) = org_problem(&status) {
-            let _ = writeln!(out, "⚠ {org}: {problem}");
-        }
+    for warning in warnings(store)? {
+        let _ = writeln!(out, "⚠ {warning}");
     }
     Ok(out)
+}
+
+pub fn synced(at: Option<i64>, now: i64) -> String {
+    at.map_or("never synced".into(), |at| {
+        format!("synced {} ago", age(now - at))
+    })
+}
+
+pub fn warnings(store: &Store) -> Result<Vec<String>> {
+    let mut warnings = Vec::new();
+    for (org, status) in store.orgs()? {
+        warnings.extend(org_problem(&status).map(|problem| format!("{org}: {problem}")));
+    }
+    for tier in [Tier::Queue, Tier::Repos] {
+        let state = store.tier(tier)?;
+        let error = state.last_error.filter(|_| state.failures > 0);
+        warnings.extend(error.map(|error| format!("{}: {error}", tier.name())));
+    }
+    Ok(warnings)
 }
 
 pub fn org_problem(status: &str) -> Option<&'static str> {
@@ -140,6 +150,7 @@ mod tests {
     #[test]
     fn board_columns_line_up() {
         let row = |name: &str, open_prs, ci_state: Option<&str>, pushed_at| BoardRow {
+            id: name.into(),
             name: name.into(),
             review: 3,
             mine: 1,

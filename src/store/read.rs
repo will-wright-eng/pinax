@@ -8,6 +8,8 @@ use crate::domain::Tier;
 
 #[derive(Serialize, Debug)]
 pub struct BoardRow {
+    #[serde(skip)]
+    pub id: String,
     pub name: String,
     pub review: i64,
     pub mine: i64,
@@ -49,7 +51,7 @@ pub struct TierState {
 impl Store {
     pub fn board(&self, pushed_since: i64) -> Result<Vec<BoardRow>> {
         self.rows(
-            "SELECT r.name,
+            "SELECT r.id, r.name,
                     COUNT(DISTINCT CASE WHEN x.reason <> 'mine' THEN p.id END) AS review,
                     COUNT(DISTINCT CASE WHEN x.reason =  'mine' THEN p.id END) AS mine,
                     r.open_prs, r.ci_state, r.pushed_at, r.fetched_at
@@ -62,13 +64,14 @@ impl Store {
             [pushed_since],
             |row| {
                 Ok(BoardRow {
-                    name: row.get(0)?,
-                    review: row.get(1)?,
-                    mine: row.get(2)?,
-                    open_prs: row.get(3)?,
-                    ci_state: row.get(4)?,
-                    pushed_at: row.get(5)?,
-                    fetched_at: row.get(6)?,
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    review: row.get(2)?,
+                    mine: row.get(3)?,
+                    open_prs: row.get(4)?,
+                    ci_state: row.get(5)?,
+                    pushed_at: row.get(6)?,
+                    fetched_at: row.get(7)?,
                 })
             },
         )

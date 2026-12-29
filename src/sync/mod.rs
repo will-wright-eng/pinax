@@ -15,7 +15,7 @@ use crate::github::{self, Answer, Failure, Gap, Transport};
 use crate::store::{Batch, Store};
 
 pub use log::Log;
-pub use schedule::{Budget, budget};
+pub use schedule::{Budget, budget, is_due};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 

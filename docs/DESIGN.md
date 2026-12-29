@@ -505,7 +505,7 @@ src/
 graphql/         schema.graphql and one file per query
 ```
 
-The TUI is a state struct, a pure `update(state, event)` function and a `draw` function. One thread reads the keyboard and another polls `data_version`. Both send events over a channel.
+The TUI is a state struct, a pure `update(state, event)` function and a `draw` function. A single loop waits up to a second for a key, then checks `data_version` and any sync it started. `sync` prints progress only to a terminal, so a full pipe can't block it while the TUI is waiting.
 
 ### Tests
 
@@ -693,6 +693,7 @@ query PrDetail($id: ID!) {
 - After a live sync, the DIRECT and MINE groups matched GitHub's REST search exactly.
 - A slow stand-in for `gh` finished its work after Ctrl-C, and after `sync`'s whole process group was killed.
 - The installed launchd job syncs, and `gh` can read the keychain from it. launchd counts the 120 seconds from the end of a run, so runs start about 124 seconds apart and are never early.
+- The board shows commits from other processes within about a second and keeps its cursor on the same repo. With it open, 9,000 commits left the SQLite log at 4 MB, and idling used about 0.5% of a CPU.
 
 **Not tested yet:** a real blocked org, VIA TEAM and RE-REVIEW with live data (the test account had neither), and a full day under launchd with sleep and network loss.
 

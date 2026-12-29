@@ -32,6 +32,10 @@ impl Config {
             Err(error) => Err(error).with_context(|| format!("can't read {}", path.display())),
         }
     }
+
+    pub fn pushed_since(&self, now: i64) -> i64 {
+        now - i64::from(self.active_days) * 24 * 60 * 60
+    }
 }
 
 pub struct Paths {

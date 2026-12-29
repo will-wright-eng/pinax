@@ -277,6 +277,21 @@ fn a_reader_keeps_its_snapshot_while_a_sync_writes() {
 }
 
 #[test]
+fn a_reader_notices_commits_by_others() {
+    let (dir, mut store) = empty();
+    let reader = Store::open_read_only(&dir.path().join("cache.db")).unwrap();
+    let before = reader.data_version().unwrap();
+    assert_eq!(reader.data_version().unwrap(), before);
+
+    store.sync_repos(&[repo("acme/api")], 100);
+    assert_ne!(reader.data_version().unwrap(), before);
+    assert!(reader.is_current().unwrap());
+
+    store.conn.pragma_update(None, "user_version", 99).unwrap();
+    assert!(!reader.is_current().unwrap());
+}
+
+#[test]
 fn a_reader_works_after_the_last_writer_has_left() {
     let (dir, mut store) = empty();
     store.sync_repos(&[repo("acme/api")], 100);

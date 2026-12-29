@@ -7,6 +7,7 @@ mod github;
 mod list;
 mod store;
 mod sync;
+mod tui;
 
 use std::fs::{File, TryLockError};
 use std::io::Write;
@@ -24,11 +25,12 @@ use sync::{Log, Syncer};
 
 const DEADLINE: Duration = Duration::from_secs(90);
 
+/// Without a command, opens the board
 #[derive(Parser)]
-#[command(version, about)]
+#[command(version)]
 struct Cli {
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 #[derive(Subcommand)]
@@ -81,9 +83,13 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(command: Command) -> Result<bool> {
+fn run(command: Option<Command>) -> Result<bool> {
     let deadline = Instant::now() + DEADLINE;
     let paths = Paths::new()?;
+    let Some(command) = command else {
+        tui::run(&paths, &Config::load(&paths.config())?)?;
+        return Ok(true);
+    };
     match command {
         Command::Sync { repo, pr, gh_path } => {
             paths.create_dir()?;
