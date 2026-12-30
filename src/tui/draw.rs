@@ -21,7 +21,7 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: i64) {
     frame.render_widget(keys::hints(app, hints.width), hints);
 
     let place = app.place();
-    let tabs = tabs(app);
+    let mut tabs = tabs(app);
     let is_syncing = app.is_syncing;
     let freshness = |synced_at: Option<i64>| match (synced_at, is_syncing) {
         (None, true) => "syncing…".to_owned(),
@@ -47,13 +47,25 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: i64) {
         let freshness = freshness(app.synced_at);
         queue::draw(frame, body, &mut app.queue, tabs, &freshness, now);
     } else {
-        let freshness = freshness(app.synced_at);
+        let freshness = freshness(app.board_synced_at());
+        if !app.board.is_searching() {
+            let filter = format!("  non-archived  no forks  active {}d", app.active_days);
+            tabs.push_span(filter.dim());
+        }
+        let without_rows = match (app.repos_synced_at, is_syncing) {
+            (Some(_), _) => format!(
+                "No repos were pushed to in the last {} days",
+                app.active_days
+            ),
+            (None, true) => "Loading…".to_owned(),
+            (None, false) => "Repos haven't synced yet".to_owned(),
+        };
         board::draw(
             frame,
             body,
             &mut app.board,
             tabs,
-            app.active_days,
+            &without_rows,
             &freshness,
             now,
         );

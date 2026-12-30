@@ -15,6 +15,7 @@ pub struct App {
     pub queue: List<PrRow>,
     pub shows_queue: bool,
     pub synced_at: Option<i64>,
+    pub repos_synced_at: Option<i64>,
     pub repo: Option<RepoView>,
     pub pr: Option<PrView>,
 }
@@ -82,6 +83,7 @@ impl App {
             queue: List::new(),
             shows_queue: false,
             synced_at: None,
+            repos_synced_at: None,
             repo: None,
             pr: None,
         }
@@ -200,6 +202,11 @@ impl App {
         } else {
             Place::Board
         }
+    }
+
+    /// The board mixes data from the queue and repos syncs, so it's only as fresh as the older one.
+    pub fn board_synced_at(&self) -> Option<i64> {
+        self.synced_at.min(self.repos_synced_at)
     }
 
     pub fn is_searching(&self) -> bool {

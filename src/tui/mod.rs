@@ -135,6 +135,7 @@ impl Session<'_> {
             app.sync_error = None;
         }
         app.synced_at = synced_at;
+        app.repos_synced_at = store.tier(Tier::Repos)?.last_success_at;
         app.warnings = warnings(store)?;
         app.board
             .load(store.board(self.config.pushed_since(now()))?);

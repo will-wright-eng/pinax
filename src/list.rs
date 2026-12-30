@@ -149,6 +149,9 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::domain::Queue;
+    use crate::domain::fixtures::hit;
+    use crate::store::Batch;
 
     const NOW: i64 = 1_000_000;
 
@@ -214,6 +217,46 @@ DIRECT
 VIA TEAM
   acme/api#123  ✓   1m  ghost  Add login  (acme/core, acme/web)
 "
+        );
+    }
+
+    #[test]
+    fn queue_json_has_every_column() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("cache.db")).unwrap();
+        let queue = Queue {
+            direct: vec![hit("acme/api", 7)],
+            ..Default::default()
+        };
+        let batch = Batch {
+            tier: Tier::Queue,
+            sent_at: NOW,
+            next_due_at: NOW,
+            protected: Some(vec![]),
+            error: None,
+            recheck_orgs: false,
+        };
+        store.write_queue("you", &queue, &batch).unwrap();
+
+        let text = super::queue(&store, true, NOW).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&text).unwrap(),
+            json!([{
+                "reason": "direct",
+                "teams": null,
+                "name": "acme/api",
+                "number": 7,
+                "ci_state": null,
+                "updated_at": 1_000,
+                "author": "alice",
+                "title": "Change 7",
+                "fetched_at": NOW,
+                "url": "https://github.com/acme/api/pull/7",
+                "is_draft": false,
+                "additions": 1,
+                "deletions": 1,
+                "review_decision": null,
+            }])
         );
     }
 

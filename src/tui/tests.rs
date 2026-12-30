@@ -31,6 +31,7 @@ fn app(names: &[&str]) -> App {
     let mut app = App::new(90);
     app.board.load(rows(names));
     app.synced_at = Some(NOW - 40);
+    app.repos_synced_at = Some(NOW - 40);
     app
 }
 
@@ -148,6 +149,7 @@ fn the_board_looks_like_the_design() {
         },
     ]);
     app.synced_at = Some(NOW - 40);
+    app.repos_synced_at = Some(NOW - 40);
     app.warnings = vec!["beta: SSO authorization needed".into()];
 
     assert_eq!(
@@ -695,6 +697,24 @@ fn empty_lists_say_why() {
 
     let mut idle = app(&[]);
     assert!(screen(&mut idle, 80, 5).contains("\n No repos were pushed to in the last 90 days\n"));
+
+    idle.repos_synced_at = None;
+    assert!(screen(&mut idle, 80, 5).contains("\n Repos haven't synced yet\n"));
+    idle.is_syncing = true;
+    assert!(screen(&mut idle, 80, 5).contains("\n Loading…\n"));
+}
+
+#[test]
+fn the_board_is_only_as_fresh_as_its_oldest_data() {
+    let mut app = app(&["acme/api"]);
+    app.repos_synced_at = Some(NOW - 9 * 60);
+    assert!(screen(&mut app, 80, 5).contains("synced 9m ago"));
+    press(&mut app, KeyCode::Tab);
+    assert!(screen(&mut app, 80, 5).contains("synced 40s ago"));
+
+    app.repos_synced_at = None;
+    press(&mut app, KeyCode::Tab);
+    assert!(screen(&mut app, 80, 5).contains("never synced"));
 }
 
 #[test]

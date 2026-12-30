@@ -1,0 +1,45 @@
+name: Bug report
+description: Something is missing, wrong or broken
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues can be public. Replace private repo, org and PR names before you paste anything.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `pinax doctor`
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Relevant lines from `~/.config/pinax/sync.log`
+      description: For a missing repo or PR, include any lines that contain an error.
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: From `pinax --version`, `gh --version` and `sw_vers -productVersion`
+      placeholder: pinax 0.1.0, gh 2.108.0, macOS 27.3
+    validations:
+      required: true
+  - type: dropdown
+    id: org
+    attributes:
+      label: Does it involve an organization with SSO or restricted OAuth apps?
+      options:
+        - "No"
+        - SSO
+        - Restricted OAuth apps
+        - Not sure
+    validations:
+      required: true

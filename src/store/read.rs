@@ -32,15 +32,10 @@ pub struct PrRow {
     pub author: Option<String>,
     pub title: String,
     pub fetched_at: i64,
-    #[serde(skip)]
     pub url: String,
-    #[serde(skip)]
     pub is_draft: bool,
-    #[serde(skip)]
     pub additions: i64,
-    #[serde(skip)]
     pub deletions: i64,
-    #[serde(skip)]
     pub review_decision: Option<String>,
 }
 

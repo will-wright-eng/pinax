@@ -24,7 +24,7 @@ fragment PrPage on SearchResultItemConnection {
       repository { id nameWithOwner isArchived isFork visibility pushedAt owner { __typename login } }
       statusCheckRollup { state }
       viewerLatestReview { state submittedAt commit { oid } }
-      reviewRequests(first: 10) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { combinedSlug } } } }
+      reviewRequests(first: 100) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { combinedSlug } } } }
     }
   }
 }

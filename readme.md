@@ -19,7 +19,9 @@ A background job refreshes a local cache every 2 minutes through your existing `
 You need macOS, a Rust toolchain, and the [GitHub CLI][gh] logged in with `gh auth login`.
 
 ```sh
-cargo install --path .
+git clone https://github.com/will-wright-eng/pinax.git
+cd pinax
+cargo install --path . --locked
 pinax agent install    # sync every 2 minutes, starting now
 pinax
 ```
@@ -93,7 +95,7 @@ Before 1.0, `feat` and breaking changes bump the minor version, and `fix` bumps 
 
 ## References
 
-- [Design document](docs/DESIGN.md): decisions, sync rules, database schema and queries
+- [Design document](docs/DESIGN.md): what pinax does, how it's built and why
 - [GitHub CLI manual][gh]
 - [GitHub GraphQL API][graphql]
 - [Conventional Commits][commits]
