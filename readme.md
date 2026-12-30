@@ -21,7 +21,7 @@ You need macOS, a Rust toolchain, and the [GitHub CLI][gh] logged in with `gh au
 ```sh
 git clone https://github.com/will-wright-eng/pinax.git
 cd pinax
-cargo install --path . --locked
+make install
 pinax agent install    # sync every 2 minutes, starting now
 pinax
 ```
@@ -71,17 +71,14 @@ The cache, `~/.config/pinax/cache.db`, is safe to delete while the app is closed
 ## Develop
 
 ```sh
-cargo test
-cargo clippy --all-targets --all-features -- -D warnings
+make          # list every command
+make check    # formatting, clippy and tests
+make audit    # dependencies and workflow files, needs cargo-deny and zizmor
 ```
 
-CI also checks formatting, the workflow files, and each dependency's license and security advisories.
+CI runs the same checks.
 
-Queries live in `graphql/` and are checked at compile time against a copy of GitHub's schema. To update it:
-
-```sh
-curl -fo graphql/schema.graphql https://docs.github.com/public/fpt/schema.docs.graphql
-```
+Queries live in `graphql/` and are checked at compile time against a copy of GitHub's schema. `make schema` updates it.
 
 ### Release
 
