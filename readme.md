@@ -3,11 +3,13 @@
 The state of every GitHub repo you can access, in your terminal, with the ones that need your review at the top.
 
 ```
- non-archived  no forks  active 90d                      synced 40s ago
+ Board │ Queue 4  non-archived  no forks  active 90d     synced 40s ago
  REPO               REVIEW  MINE  OPEN  CI  PUSHED
 ▸acme/api                3     1    12  ✗   2h
  acme/web                1     0     7  ✓   5h
  you/dotfiles            0     0     1  ✓   3d
+
+ Enter open  / search  Tab queue  b browser  ? help  q quit
 ```
 
 A background job refreshes a local cache every 2 minutes through your existing `gh` login. The app reads only that cache, so it opens instantly and still works offline. It never writes to GitHub.
@@ -25,6 +27,8 @@ pinax
 To remove it, run `pinax agent uninstall`, then `cargo uninstall pinax`, then delete `~/.config/pinax`.
 
 ## Use
+
+The bottom line shows the keys that work on the current screen, and `?` lists them all.
 
 | Key | Action |
 |---|---|

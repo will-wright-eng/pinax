@@ -1,6 +1,7 @@
 mod app;
 mod board;
 mod draw;
+mod keys;
 mod list;
 mod markdown;
 mod pr;

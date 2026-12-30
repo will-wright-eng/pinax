@@ -83,18 +83,20 @@ The TUI watches every sync it starts. If one exits with a nonzero code, the foot
 ### 4.1 Repo board (home)
 
 ```
- non-archived  no forks  active 90d                      synced 40s ago
+ Board │ Queue 4  non-archived  no forks  active 90d     synced 40s ago
  REPO               REVIEW  MINE  OPEN  CI  PUSHED
 ▸acme/api                3     1    12  ✗   2h
  acme/web                1     0     7  ✓   5h
  you/dotfiles            0     0     1  ✓   3d
 
  ⚠ beta: SSO authorization needed
+ Enter open  / search  Tab queue  b browser  ? help  q quit
 ```
 
 - **REVIEW** counts PRs that need your review. **MINE** counts your own open PRs. **OPEN** counts all open PRs.
 - **CI** is the status of the default branch.
 - Repos sort by REVIEW, then by most recent push.
+- The number after **Queue** counts the PRs in the review queue that aren't your own.
 
 **Default filter:** non-archived, public and private, no forks, and pushed in the last 90 days. A repo with a PR waiting on you, or with your own open PR, shows regardless of forks and age. `/` narrows the list further by matching `owner/name`, so typing an org name shows only that org.
 
@@ -146,6 +148,10 @@ In a narrow window, the queue first drops repo owners. Both PR lists then drop t
 | `Esc` | Go back | `?` | Help |
 | `Tab` | Board or queue | `q` | Quit |
 | `PgUp` `PgDn` | Scroll a PR by a page | | |
+
+The bottom line hints at the keys that work on the current screen. While you type a search, it shows only the search keys. In a narrow window, hints disappear from the right, but `? help` always stays. `?` lists every key, with those that work on the current screen first. Both come from one table in `keys.rs`.
+
+An empty list says why: nothing matched the search, there's nothing to show, or the data is still loading.
 
 ### 4.5 Live updates
 
@@ -502,7 +508,7 @@ src/
   domain.rs      Repo, Pr, Queue and Reason; no I/O
   store/         schema, writes, reads
   sync/          tiers, backoff, budget, log
-  tui/           app state, event loop, board, queue, repo, pr, markdown
+  tui/           app state, event loop, keys, board, queue, repo, pr, markdown
   list.rs        board and queue as text or JSON
   config.rs      config.toml
   agent.rs       launchd install and status

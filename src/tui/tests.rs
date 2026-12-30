@@ -102,7 +102,23 @@ fn visible(app: &App) -> Vec<&str> {
     app.board.visible().map(|row| &*row.name).collect()
 }
 
+/// Everything above the hint bar, which `hints` covers.
 fn screen(app: &mut App, width: u16, height: u16) -> String {
+    let mut lines = full_screen(app, width, height + 1);
+    let above = lines.trim_end_matches('\n').rfind('\n').unwrap() + 1;
+    lines.truncate(above);
+    lines
+}
+
+fn hints(app: &mut App, width: u16) -> String {
+    full_screen(app, width, 6)
+        .lines()
+        .last()
+        .unwrap()
+        .to_owned()
+}
+
+fn full_screen(app: &mut App, width: u16, height: u16) -> String {
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     terminal.draw(|frame| draw::draw(frame, app, NOW)).unwrap();
     let cells = terminal.backend().buffer().content().chunks(width.into());
@@ -135,14 +151,15 @@ fn the_board_looks_like_the_design() {
     app.warnings = vec!["beta: SSO authorization needed".into()];
 
     assert_eq!(
-        screen(&mut app, 72, 7),
-        " non-archived  no forks  active 90d                      synced 40s ago
+        full_screen(&mut app, 72, 8),
+        " Board │ Queue  non-archived  no forks  active 90d       synced 40s ago
  REPO          REVIEW  MINE  OPEN  CI  PUSHED
 ▸acme/api           3     1    12  ✗   2h
  acme/web           1     0     7  ✓   5h
  you/dotfiles       0     0     1  ✓   3d
 
  ⚠ beta: SSO authorization needed
+ Enter open  / search  Tab queue  b browser  ? help  q quit
 "
     );
 }
@@ -197,7 +214,7 @@ fn search_narrows_the_board() {
     type_keys(&mut app, "ACME");
     assert_eq!(visible(&app), ["acme/api", "acme/web"]);
     assert_eq!(selected(&app), "acme/web");
-    assert!(screen(&mut app, 60, 5).starts_with(" non-archived  no forks  active 90d  /ACME "));
+    assert!(screen(&mut app, 60, 5).starts_with(" Board │ Queue  /ACME "));
 
     press(&mut app, KeyCode::Up);
     assert_eq!(press(&mut app, KeyCode::Enter), None);
@@ -315,7 +332,7 @@ fn the_queue_groups_prs_by_reason_and_names_teams() {
     let mut app = queue_app();
     assert_eq!(
         screen(&mut app, 110, 9),
-        " Review queue  3 to review  1 mine                                                             synced 40s ago
+        " Board │ Queue 3  3 to review  1 mine                                                          synced 40s ago
  REASON    PR              CI  REVIEW  LINES  UPDATED  AUTHOR  TITLE
 ▸DIRECT    acme/api#123    ✓           +5 −3  2h       alice   Fix the login flow
  DIRECT    you/dotfiles#7  ✓           +5 −3  2h       alice   Tidy up
@@ -397,7 +414,7 @@ fn a_queued_pr_opens_directly_and_goes_back_to_the_queue() {
     assert!(screen(&mut app, 80, 6).starts_with(" you/dotfiles#7  Tidy up"));
     press(&mut app, KeyCode::Tab);
     assert_eq!(press(&mut app, KeyCode::Esc), Some(Effect::Load));
-    assert!(screen(&mut app, 80, 6).starts_with(" Review queue"));
+    assert!(screen(&mut app, 80, 6).starts_with(" Board │ Queue 3  3 to review"));
 }
 
 #[test]
@@ -590,6 +607,94 @@ fn help_lists_the_keys_until_the_next_one() {
     assert!(screen(&mut app, 70, 12).contains("│ b          Open in browser"));
     type_keys(&mut app, "q");
     assert!(!screen(&mut app, 70, 12).contains("Open in browser"));
+}
+
+#[test]
+fn hints_follow_what_is_on_screen() {
+    let mut app = queue_app();
+    let queue = " Enter open  / search  Tab board  b browser  ? help  q quit";
+    assert_eq!(hints(&mut app, 80), queue);
+    press(&mut app, KeyCode::Tab);
+    assert_eq!(hints(&mut app, 80), queue.replace("board", "queue"));
+
+    type_keys(&mut app, "/acme");
+    assert_eq!(
+        hints(&mut app, 80),
+        " type to filter  Enter keep  Esc clear"
+    );
+    press(&mut app, KeyCode::Enter);
+    assert!(hints(&mut app, 80).contains("/ search  Esc clear  Tab queue"));
+
+    let mut app = repo_app(vec![pr(1, "One")]);
+    let repo = " Enter open  / search  Esc back  b browser  ? help  q quit";
+    assert_eq!(hints(&mut app, 80), repo);
+    type_keys(&mut app, "/x");
+    press(&mut app, KeyCode::Enter);
+    let no_match = " / search  Esc clear  ? help  q quit";
+    assert_eq!(hints(&mut app, 80), no_match);
+
+    let mut app = pr_app(pr(1, "Plain"), json!({}));
+    let plain = " j/k scroll  PgDn page  Esc back  b browser  ? help  q quit";
+    assert_eq!(hints(&mut app, 80), plain);
+    let body = "<details><summary>Notes</summary>Hidden</details>";
+    let review = json!({"state": "COMMENTED", "submittedAt": null, "author": null, "body": body});
+    for detail in [
+        json!({"body": body}),
+        json!({"latestReviews": {"totalCount": 1, "nodes": [review]}}),
+    ] {
+        let mut app = pr_app(pr(1, "Collapsed"), detail);
+        assert!(hints(&mut app, 80).contains("PgDn page  Enter toggle ▸  Esc back"));
+    }
+
+    assert_eq!(hints(&mut App::new(90), 80), " ? help  q quit");
+}
+
+#[test]
+fn a_narrow_window_keeps_the_help_hint() {
+    let mut app = app(&["acme/api"]);
+    for (width, expected) in [
+        (58, " Enter open  / search  Tab queue  ? help  q quit"),
+        (30, " Enter open  ? help  q quit"),
+        (10, " ? help"),
+    ] {
+        assert_eq!(hints(&mut app, width), expected);
+    }
+}
+
+#[test]
+fn help_puts_the_keys_that_work_here_first() {
+    let mut app = pr_app(pr(1, "One"), json!({}));
+    type_keys(&mut app, "?");
+    let shown = screen(&mut app, 80, 24);
+    let (here, elsewhere) = shown.split_once("Elsewhere").unwrap();
+    assert!(here.contains("Scroll a PR by a page") && here.contains("Go back"));
+    assert!(elsewhere.contains("Switch to the board") && elsewhere.contains("Search the list"));
+}
+
+#[test]
+fn empty_lists_say_why() {
+    let mut board = app(&["acme/api"]);
+    type_keys(&mut board, "/foo");
+    let no_matches = "\n No matches for \"foo\", Esc to clear\n";
+    assert!(screen(&mut board, 80, 5).contains(no_matches));
+    press(&mut board, KeyCode::Tab);
+    assert!(screen(&mut board, 80, 5).contains("\n No PRs are waiting for you\n"));
+
+    let mut queue = queue_app();
+    type_keys(&mut queue, "/foo");
+    assert!(screen(&mut queue, 80, 5).contains(no_matches));
+
+    let mut repo = repo_app(vec![]);
+    let shown = screen(&mut repo, 80, 5);
+    assert!(shown.contains("0 open PRs") && shown.contains("\n No open PRs\n"));
+    repo.repo.as_mut().unwrap().synced_at = None;
+    assert!(screen(&mut repo, 80, 5).contains("\n Couldn't load the PRs\n"));
+    repo.is_syncing = true;
+    let shown = screen(&mut repo, 80, 5);
+    assert!(shown.contains("\n Loading…\n") && !shown.contains("0 open PRs"));
+
+    let mut idle = app(&[]);
+    assert!(screen(&mut idle, 80, 5).contains("\n No repos were pushed to in the last 90 days\n"));
 }
 
 #[test]

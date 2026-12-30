@@ -35,6 +35,16 @@ pub struct PrView {
     pub is_expanded: bool,
 }
 
+/// What's on screen. `Message` stands in for the board when there's nothing to show yet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Place {
+    Message,
+    Board,
+    Queue,
+    Repo,
+    Pr,
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Effect {
     Quit,
@@ -176,7 +186,32 @@ impl App {
         None
     }
 
-    fn is_typing(&self) -> bool {
+    pub fn place(&self) -> Place {
+        if self.is_outdated {
+            Place::Message
+        } else if self.pr.is_some() {
+            Place::Pr
+        } else if self.repo.is_some() {
+            Place::Repo
+        } else if self.board.rows.is_empty() && self.synced_at.is_none() {
+            Place::Message
+        } else if self.shows_queue {
+            Place::Queue
+        } else {
+            Place::Board
+        }
+    }
+
+    pub fn is_searching(&self) -> bool {
+        match (&self.pr, &self.repo) {
+            (Some(_), _) => false,
+            (None, Some(repo)) => repo.prs.is_searching(),
+            (None, None) if self.shows_queue => self.queue.is_searching(),
+            (None, None) => self.board.is_searching(),
+        }
+    }
+
+    pub fn is_typing(&self) -> bool {
         match (&self.pr, &self.repo) {
             (Some(_), _) => false,
             (None, Some(repo)) => repo.prs.is_typing,
@@ -184,7 +219,7 @@ impl App {
         }
     }
 
-    fn url(&self) -> Option<String> {
+    pub fn url(&self) -> Option<String> {
         match (&self.pr, &self.repo) {
             (Some(pr), _) => Some(pr.row.url.clone()),
             (None, Some(repo)) => Some(repo.prs.selected()?.url.clone()),

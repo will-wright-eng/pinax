@@ -8,15 +8,28 @@ use super::list::List;
 use super::repo::{FIT_TITLES, cells, header};
 use crate::store::PrRow;
 
-pub fn draw(frame: &mut Frame, area: Rect, queue: &mut List<PrRow>, freshness: &str, now: i64) {
+pub fn to_review(queue: &List<PrRow>) -> usize {
     let is_mine = |row: &&PrRow| row.reason.as_deref() == Some("mine");
-    let mine = queue.rows.iter().filter(is_mine).count();
-    let counts = format!("  {} to review  {mine} mine", queue.rows.len() - mine);
-    let title = Line::from(vec![" Review queue".bold(), counts.dim()]);
+    queue.rows.len() - queue.rows.iter().filter(is_mine).count()
+}
+
+pub fn draw(
+    frame: &mut Frame,
+    area: Rect,
+    queue: &mut List<PrRow>,
+    mut title: Line<'static>,
+    freshness: &str,
+    now: i64,
+) {
+    if !queue.is_searching() {
+        let to_review = to_review(queue);
+        let mine = queue.rows.len() - to_review;
+        title.push_span(format!("  {to_review} to review  {mine} mine").dim());
+    }
     let title = draw_search(frame, area, title, &queue.search, queue.is_typing);
     let area = draw_title(frame, area, title, freshness);
-    if queue.rows.is_empty() {
-        frame.render_widget(" No PRs are waiting for you", area);
+    if let Some(text) = queue.empty_text("No PRs are waiting for you") {
+        frame.render_widget(text, area);
         return;
     }
 

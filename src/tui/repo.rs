@@ -8,12 +8,30 @@ use super::draw::{Fit, ci, draw_search, draw_table, draw_title};
 use crate::list::{age, heading, teams};
 use crate::store::PrRow;
 
-pub fn draw(frame: &mut Frame, area: Rect, view: &mut RepoView, freshness: &str, now: i64) {
+pub fn draw(
+    frame: &mut Frame,
+    area: Rect,
+    view: &mut RepoView,
+    freshness: &str,
+    is_syncing: bool,
+    now: i64,
+) {
     let prs = &mut view.prs;
-    let count = format!("  {} open PRs", prs.rows.len());
-    let title = Line::from(vec![format!(" {}", view.name).bold(), count.dim()]);
+    let mut title = Line::from(format!(" {}", view.name).bold());
+    if view.synced_at.is_some() || !prs.rows.is_empty() {
+        title.push_span(format!("  {} open PRs", prs.rows.len()).dim());
+    }
     let title = draw_search(frame, area, title, &prs.search, prs.is_typing);
     let area = draw_title(frame, area, title, freshness);
+    let without_rows = match (view.synced_at, is_syncing) {
+        (Some(_), _) => "No open PRs",
+        (None, true) => "Loading…",
+        (None, false) => "Couldn't load the PRs",
+    };
+    if let Some(text) = prs.empty_text(without_rows) {
+        frame.render_widget(text, area);
+        return;
+    }
 
     let rows = prs.visible().map(|row| cells(row, now)).collect();
     draw_table(

@@ -71,13 +71,27 @@ impl<T: Item> List<T> {
         self.keep_selection(0);
     }
 
+    /// Whether a search is being typed or still narrows the list.
+    pub fn is_searching(&self) -> bool {
+        self.is_typing || !self.search.value().is_empty()
+    }
+
+    /// What to say instead of drawing an empty table.
+    pub fn empty_text(&self, without_rows: &str) -> Option<String> {
+        if self.rows.is_empty() {
+            return Some(format!(" {without_rows}"));
+        }
+        let search = self.search.value();
+        let is_empty = self.visible().next().is_none();
+        is_empty.then(|| format!(" No matches for \"{search}\", Esc to clear"))
+    }
+
     /// Handles keys for moving and searching, and says whether it used this one.
     pub fn handle(&mut self, event: &Event, key: KeyCode) -> bool {
-        let is_filtered = self.is_typing || !self.search.value().is_empty();
         match key {
             KeyCode::Down => self.step(1),
             KeyCode::Up => self.step(-1),
-            KeyCode::Esc if is_filtered => {
+            KeyCode::Esc if self.is_searching() => {
                 self.is_typing = false;
                 self.search.reset();
                 self.keep_selection(0);

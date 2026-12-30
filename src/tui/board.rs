@@ -12,14 +12,21 @@ pub fn draw(
     frame: &mut Frame,
     area: Rect,
     board: &mut List<BoardRow>,
+    mut title: Line<'static>,
     active_days: u32,
     freshness: &str,
     now: i64,
 ) {
-    let filters = format!(" non-archived  no forks  active {active_days}d");
-    let title = Line::from(filters.dim());
+    if !board.is_searching() {
+        title.push_span(format!("  non-archived  no forks  active {active_days}d").dim());
+    }
     let title = draw_search(frame, area, title, &board.search, board.is_typing);
     let area = draw_title(frame, area, title, freshness);
+    let without_rows = format!("No repos were pushed to in the last {active_days} days");
+    if let Some(text) = board.empty_text(&without_rows) {
+        frame.render_widget(text, area);
+        return;
+    }
 
     let header = [
         Line::from("REPO"),

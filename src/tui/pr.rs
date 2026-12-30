@@ -50,6 +50,21 @@ pub fn draw(
     view.scroll = page.draw(frame, body, view.scroll);
 }
 
+/// Whether any text on the page has collapsed parts for `Enter` to show.
+pub fn has_parts(view: &PrView) -> bool {
+    let Some(PrDetailNode::PullRequest(detail)) = &view.detail else {
+        return false;
+    };
+    let reviews = detail.latest_reviews.iter();
+    let mut reviews = reviews.flat_map(|reviews| reviews.nodes.iter().flatten().flatten());
+    let threads = detail.review_threads.nodes.iter().flatten().flatten();
+    let open = threads.filter(|thread| !thread.is_resolved);
+    let mut comments = open.flat_map(|thread| thread.comments.nodes.iter().flatten().flatten());
+    has_details(&detail.body)
+        || reviews.any(|review| has_details(&review.body))
+        || comments.any(|comment| has_details(&comment.body))
+}
+
 /// One line with what usually decides whether a PR is worth opening.
 fn facts(row: &PrRow, detail: Option<&PrDetailFields>, now: i64) -> Line<'static> {
     let mut facts: Vec<Vec<Span>> = Vec::new();

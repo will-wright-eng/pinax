@@ -5,28 +5,23 @@ use ratatui::text::Line;
 use ratatui::widgets::{Block, Clear, HighlightSpacing, Paragraph, Row, Table, TableState};
 use tui_input::Input;
 
-use super::app::App;
-use super::{board, pr, queue, repo};
+use super::app::{App, Place};
+use super::{board, keys, pr, queue, repo};
 use crate::list::{ci_mark, synced};
-
-const KEYS: [(&str, &str); 9] = [
-    ("j k ↓ ↑", "Move"),
-    ("Enter", "Drill in, or show a PR's ▸ parts"),
-    ("Esc", "Go back, or clear the search"),
-    ("Tab", "Switch between the board and the review queue"),
-    ("PgUp PgDn", "Scroll a PR by a page"),
-    ("/", "Search by name"),
-    ("b", "Open in browser"),
-    ("?", "Help"),
-    ("q", "Quit"),
-];
 
 pub fn draw(frame: &mut Frame, app: &mut App, now: i64) {
     let warnings = warnings(app);
-    let footer = Constraint::Length(warnings.len() as u16);
-    let [body, footer] = Layout::vertical([Constraint::Fill(1), footer]).areas(frame.area());
+    let [body, footer, hints] = Layout::vertical([
+        Constraint::Fill(1),
+        Constraint::Length(warnings.len() as u16),
+        Constraint::Length(1),
+    ])
+    .areas(frame.area());
     frame.render_widget(Paragraph::new(warnings), footer);
+    frame.render_widget(keys::hints(app, hints.width), hints);
 
+    let place = app.place();
+    let tabs = tabs(app);
     let is_syncing = app.is_syncing;
     let freshness = |synced_at: Option<i64>| match (synced_at, is_syncing) {
         (None, true) => "syncing…".to_owned(),
@@ -41,29 +36,45 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: i64) {
         pr::draw(frame, body, view, &freshness, is_syncing, now);
     } else if let Some(view) = &mut app.repo {
         let freshness = freshness(view.synced_at);
-        repo::draw(frame, body, view, &freshness, now);
-    } else if app.board.rows.is_empty() && app.synced_at.is_none() {
+        repo::draw(frame, body, view, &freshness, is_syncing, now);
+    } else if place == Place::Message {
         let text = match app.sync_error {
             None => " Syncing with GitHub for the first time…",
             Some(_) => " The first sync failed. Fix the problem below, then run `pinax sync`.",
         };
         frame.render_widget(text, body);
     } else if app.shows_queue {
-        queue::draw(frame, body, &mut app.queue, &freshness(app.synced_at), now);
+        let freshness = freshness(app.synced_at);
+        queue::draw(frame, body, &mut app.queue, tabs, &freshness, now);
     } else {
         let freshness = freshness(app.synced_at);
         board::draw(
             frame,
             body,
             &mut app.board,
+            tabs,
             app.active_days,
             &freshness,
             now,
         );
     }
     if app.shows_help {
-        draw_help(frame);
+        draw_help(frame, app);
     }
+}
+
+/// Names both home views, with the current one in bold and how many PRs need your review.
+fn tabs(app: &App) -> Line<'static> {
+    let queue = match queue::to_review(&app.queue) {
+        0 => "Queue".to_owned(),
+        count => format!("Queue {count}"),
+    };
+    let (board, queue) = if app.shows_queue {
+        ("Board".dim(), queue.bold())
+    } else {
+        ("Board".bold(), queue.dim())
+    };
+    Line::from(vec![" ".into(), board, " │ ".dim(), queue])
 }
 
 fn warnings(app: &App) -> Vec<Line<'static>> {
@@ -173,11 +184,8 @@ pub fn ci(state: Option<&str>) -> Line<'static> {
     }
 }
 
-fn draw_help(frame: &mut Frame) {
-    let lines: Vec<_> = KEYS
-        .iter()
-        .map(|(key, action)| Line::from(format!(" {key:<11}{action} ")))
-        .collect();
+fn draw_help(frame: &mut Frame, app: &App) {
+    let lines = keys::help(app);
     let width = lines.iter().map(Line::width).max().unwrap_or(0) as u16 + 2;
     let height = lines.len() as u16 + 2;
     let area = frame.area().centered(width.into(), height.into());
