@@ -73,17 +73,33 @@ cargo test
 cargo clippy --all-targets --all-features -- -D warnings
 ```
 
+CI also checks formatting, the workflow files, and each dependency's license and security advisories.
+
 Queries live in `graphql/` and are checked at compile time against a copy of GitHub's schema. To update it:
 
 ```sh
 curl -fo graphql/schema.graphql https://docs.github.com/public/fpt/schema.docs.graphql
 ```
 
+### Release
+
+Commit messages follow [Conventional Commits][commits]. On each push to `main`, [release-please][rp] opens or updates a release PR with the next version and changelog. Merging that PR tags the version and publishes a GitHub release.
+
+Before 1.0, `feat` and breaking changes bump the minor version, and `fix` bumps the patch version.
+
+## License
+
+[GPL-3.0-or-later](LICENSE)
+
 ## References
 
 - [Design document](docs/DESIGN.md): decisions, sync rules, database schema and queries
 - [GitHub CLI manual][gh]
 - [GitHub GraphQL API][graphql]
+- [Conventional Commits][commits]
+- [release-please][rp]
 
 [gh]: https://cli.github.com/manual/
 [graphql]: https://docs.github.com/en/graphql
+[commits]: https://www.conventionalcommits.org/en/v1.0.0/
+[rp]: https://github.com/googleapis/release-please
