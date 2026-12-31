@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/will-wright-eng/pinax/compare/v0.1.0...v0.1.1) (2026-12-30)
+
+
+### Bug Fixes
+
+* show the age of the oldest board data and complete the queue JSON ([0ea66f2](https://github.com/will-wright-eng/pinax/commit/0ea66f2bae1cccef78e7e37d091e533ba4a258d2))
+
 ## 0.1.0 (2026-12-30)
 
 
