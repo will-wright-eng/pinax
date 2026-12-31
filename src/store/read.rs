@@ -55,8 +55,14 @@ pub struct TierState {
     pub last_error: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Personal,
+    All,
+}
+
 impl Store {
-    pub fn board(&self, pushed_since: i64) -> Result<Vec<BoardRow>> {
+    pub fn board(&self, pushed_since: i64, scope: Scope) -> Result<Vec<BoardRow>> {
         self.rows(
             "SELECT r.id, r.name,
                     COUNT(DISTINCT CASE WHEN x.reason <> 'mine' THEN p.id END) AS review,
@@ -65,10 +71,12 @@ impl Store {
              FROM repo r
              LEFT JOIN pr p        ON p.repo_id = r.id
              LEFT JOIN pr_reason x ON x.pr_id = p.id
+             WHERE ?2 OR r.owner = (SELECT viewer_login FROM meta) COLLATE NOCASE
+                      OR x.reason = 'mine'
              GROUP BY r.id
-             HAVING review > 0 OR mine > 0 OR (r.is_fork = 0 AND r.pushed_at >= ?)
+             HAVING review > 0 OR mine > 0 OR (r.is_fork = 0 AND r.pushed_at >= ?1)
              ORDER BY review DESC, r.pushed_at DESC",
-            [pushed_since],
+            rusqlite::params![pushed_since, scope == Scope::All],
             |row| {
                 Ok(BoardRow {
                     id: row.get(0)?,
@@ -84,20 +92,20 @@ impl Store {
         )
     }
 
-    pub fn queue(&self) -> Result<Vec<PrRow>> {
-        self.prs("x.reason IS NOT ?", None)
+    pub fn queue(&self, scope: Scope) -> Result<Vec<PrRow>> {
+        self.prs("x.reason IS NOT NULL", None, scope)
     }
 
-    pub fn repo_prs(&self, repo_id: &str) -> Result<Vec<PrRow>> {
-        self.prs("p.repo_id = ?", Some(repo_id))
+    pub fn repo_prs(&self, repo_id: &str, scope: Scope) -> Result<Vec<PrRow>> {
+        self.prs("p.repo_id = ?1", Some(repo_id), scope)
     }
 
     pub fn pr(&self, id: &str) -> Result<Option<PrRow>> {
-        Ok(self.prs("p.id = ?", Some(id))?.pop())
+        Ok(self.prs("p.id = ?1", Some(id), Scope::All)?.pop())
     }
 
     /// Lists each PR once under its first reason, with those that need you on top.
-    fn prs(&self, filter: &str, value: Option<&str>) -> Result<Vec<PrRow>> {
+    fn prs(&self, filter: &str, value: Option<&str>, scope: Scope) -> Result<Vec<PrRow>> {
         // With MIN(), SQLite takes the other columns from the row that holds the minimum.
         self.rows(
             &format!(
@@ -111,10 +119,13 @@ impl Store {
                  JOIN repo r           ON r.id = p.repo_id
                  LEFT JOIN pr_reason x ON x.pr_id = p.id
                  WHERE {filter}
+                   AND (?2 OR r.owner = (SELECT viewer_login FROM meta) COLLATE NOCASE
+                           OR x.reason = 'mine'
+                           OR (x.reason IS NULL AND p.author = (SELECT viewer_login FROM meta) COLLATE NOCASE))
                  GROUP BY p.id
                  ORDER BY place, p.updated_at DESC"
             ),
-            [value],
+            rusqlite::params![value, scope == Scope::All],
             |row| {
                 Ok(PrRow {
                     id: row.get(0)?,

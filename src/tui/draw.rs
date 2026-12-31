@@ -8,6 +8,7 @@ use tui_input::Input;
 use super::app::{App, Place};
 use super::{board, keys, pr, queue, repo};
 use crate::list::{ci_mark, synced};
+use crate::store::Scope;
 
 pub fn draw(frame: &mut Frame, app: &mut App, now: i64) {
     let warnings = warnings(app);
@@ -49,10 +50,13 @@ pub fn draw(frame: &mut Frame, app: &mut App, now: i64) {
     } else {
         let freshness = freshness(app.board_synced_at());
         if !app.board.is_searching() {
-            let filter = format!("  non-archived  no forks  active {}d", app.active_days);
+            let filter = format!("  active {}d", app.active_days);
             tabs.push_span(filter.dim());
         }
         let without_rows = match (app.repos_synced_at, is_syncing) {
+            (Some(_), _) if app.scope == Scope::Personal => {
+                "No personal repos or PRs to show. Press a for all repos.".to_owned()
+            }
             (Some(_), _) => format!(
                 "No repos were pushed to in the last {} days",
                 app.active_days
@@ -86,7 +90,11 @@ fn tabs(app: &App) -> Line<'static> {
     } else {
         ("Board".bold(), queue.dim())
     };
-    Line::from(vec![" ".into(), board, " │ ".dim(), queue])
+    let scope = match app.scope {
+        Scope::Personal => "  Personal",
+        Scope::All => "  All repos",
+    };
+    Line::from(vec![" ".into(), board, " │ ".dim(), queue, scope.cyan()])
 }
 
 fn warnings(app: &App) -> Vec<Line<'static>> {

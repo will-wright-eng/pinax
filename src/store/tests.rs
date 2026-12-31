@@ -174,7 +174,7 @@ fn the_queue_only_refreshes_repos_the_repo_list_lacks() {
         200,
     );
 
-    let rows = store.board(0).unwrap();
+    let rows = store.board(0, Scope::All).unwrap();
     let row = |name| rows.iter().find(|row| row.name == name).unwrap();
     assert_eq!(
         (row("acme/api").pushed_at, row("acme/api").open_prs),
@@ -349,7 +349,7 @@ fn the_board_shows_active_repos_and_any_that_need_you() {
         1_000,
     );
 
-    let board = store.board(500).unwrap();
+    let board = store.board(500, Scope::All).unwrap();
     let rows: Vec<_> = board
         .iter()
         .map(|row| (&*row.name, row.review, row.mine))
@@ -380,7 +380,7 @@ fn the_queue_lists_each_pr_once_under_its_first_reason() {
         100,
     );
 
-    let queue = store.queue().unwrap();
+    let queue = store.queue(Scope::All).unwrap();
     let rows: Vec<_> = queue
         .iter()
         .map(|row| (row.number, row.reason.as_deref()))
@@ -412,12 +412,15 @@ fn a_repo_lists_all_its_prs_with_yours_first() {
     store.write_repo_prs("R_acme/api", &prs, 200, true).unwrap();
 
     let numbers = |rows: Vec<PrRow>| -> Vec<_> { rows.iter().map(|row| row.number).collect() };
-    assert_eq!(numbers(store.repo_prs("R_acme/api").unwrap()), [2, 1, 4, 3]);
+    assert_eq!(
+        numbers(store.repo_prs("R_acme/api", Scope::All).unwrap()),
+        [2, 1, 4, 3]
+    );
     assert_eq!(store.prs_fetched_at("R_acme/api").unwrap(), Some(200));
     assert_eq!(store.prs_fetched_at("R_acme/web").unwrap(), None);
     assert_eq!(store.pr("PR_acme/api#3").unwrap().unwrap().reason, None);
     assert!(store.pr("PR_gone").unwrap().is_none());
-    assert_eq!(numbers(store.queue().unwrap()), [9, 2, 1]);
+    assert_eq!(numbers(store.queue(Scope::All).unwrap()), [9, 2, 1]);
 }
 
 #[test]
@@ -429,4 +432,38 @@ fn keeps_the_newest_pr_detail() {
     store.write_pr_detail("PR_acme/api#1", "old", 199).unwrap();
     let detail = store.pr_detail("PR_acme/api#1").unwrap();
     assert_eq!(detail, Some(("new".into(), 200)));
+}
+
+#[test]
+fn personal_keeps_owned_repos_and_contributions_elsewhere() {
+    let (_dir, mut store) = empty();
+    store.sync_repos(&[repo("you/solo"), repo("acme/other")], 100);
+    let mut contribution = hit("alice/public", 3);
+    contribution.repo.visibility = "PUBLIC".into();
+    contribution.pr.author = Some("you".into());
+    store.sync_queue(
+        &Queue {
+            mine: vec![contribution],
+            ..direct(vec![
+                hit("YOU/api", 1),
+                hit("acme/other", 2),
+                hit("alice/public", 4),
+            ])
+        },
+        200,
+    );
+
+    let board = store.board(0, Scope::Personal).unwrap();
+    assert_eq!(board.len(), 3);
+    assert!(board.iter().any(|row| row.name == "you/solo"));
+    let public = board.iter().find(|row| row.name == "alice/public").unwrap();
+    assert_eq!((public.review, public.mine), (0, 1));
+    let numbers = |rows: Vec<PrRow>| rows.into_iter().map(|row| row.number).collect::<Vec<_>>();
+    assert_eq!(numbers(store.queue(Scope::Personal).unwrap()), [1, 3]);
+    assert_eq!(
+        numbers(store.repo_prs("R_alice/public", Scope::Personal).unwrap()),
+        [3]
+    );
+    assert_eq!(store.queue(Scope::All).unwrap().len(), 4);
+    assert_eq!(store.board(0, Scope::All).unwrap().len(), 4);
 }

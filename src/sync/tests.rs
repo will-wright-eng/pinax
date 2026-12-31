@@ -6,6 +6,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::github::Reply;
+use crate::store::Scope;
 
 const NOW: i64 = 1_800_000_000;
 const SAML: &str = "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization.";
@@ -105,7 +106,7 @@ impl World {
     }
 
     fn queued(&self) -> Vec<i64> {
-        let queue = self.store().queue().unwrap();
+        let queue = self.store().queue(Scope::All).unwrap();
         let mut numbers: Vec<_> = queue.iter().map(|row| row.number).collect();
         numbers.sort();
         numbers
@@ -211,7 +212,7 @@ fn each_tier_runs_when_it_is_due() {
     assert_eq!(world.operations(), ["Inbox", "Repos", "Orgs"]);
     assert_eq!(world.queued(), [1]);
     assert_eq!(world.tokens.get(), 1);
-    let board = world.store().board(0).unwrap();
+    let board = world.store().board(0, Scope::All).unwrap();
     assert_eq!((board[0].review, board[0].open_prs), (1, Some(3)));
 
     world.after(100).run().unwrap();

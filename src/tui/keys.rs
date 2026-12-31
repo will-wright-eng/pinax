@@ -3,6 +3,7 @@ use ratatui::text::Line;
 
 use super::app::{App, Place};
 use super::pr;
+use crate::store::Scope;
 
 struct Key {
     keys: &'static str,
@@ -13,7 +14,7 @@ struct Key {
 }
 
 /// Every key, in the order the hint bar shows them.
-const KEYS: [Key; 15] = [
+const KEYS: [Key; 17] = [
     Key {
         keys: "letters",
         action: "Narrow the list while searching",
@@ -81,6 +82,18 @@ const KEYS: [Key; 15] = [
         works: |app| is_on_list(app) && app.place() == Place::Queue,
     },
     Key {
+        keys: "a",
+        action: "Show all repos",
+        hint: Some(("a", "all repos")),
+        works: |app| on_home(app) && app.scope == Scope::Personal,
+    },
+    Key {
+        keys: "a",
+        action: "Return to Personal",
+        hint: Some(("a", "personal")),
+        works: |app| on_home(app) && app.scope == Scope::All,
+    },
+    Key {
         keys: "b",
         action: "Open in browser",
         hint: Some(("b", "browser")),
@@ -105,6 +118,10 @@ const KEYS: [Key; 15] = [
         works: |app| !app.is_typing(),
     },
 ];
+
+fn on_home(app: &App) -> bool {
+    matches!(app.place(), Place::Board | Place::Queue) && !app.is_typing()
+}
 
 fn is_on_list(app: &App) -> bool {
     matches!(app.place(), Place::Board | Place::Queue | Place::Repo) && !app.is_typing()

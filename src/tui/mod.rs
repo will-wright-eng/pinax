@@ -138,10 +138,10 @@ impl Session<'_> {
         app.repos_synced_at = store.tier(Tier::Repos)?.last_success_at;
         app.warnings = warnings(store)?;
         app.board
-            .load(store.board(self.config.pushed_since(now()))?);
-        app.queue.load(store.queue()?);
+            .load(store.board(self.config.pushed_since(now()), app.scope)?);
+        app.queue.load(store.queue(app.scope)?);
         if let Some(view) = &mut app.repo {
-            view.prs.load(store.repo_prs(&view.id)?);
+            view.prs.load(store.repo_prs(&view.id, app.scope)?);
             view.synced_at = store.prs_fetched_at(&view.id)?;
         }
         if let Some(view) = &mut app.pr {

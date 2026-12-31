@@ -2,7 +2,7 @@ use ratatui::crossterm::event::{Event, KeyCode, KeyModifiers};
 
 use super::list::List;
 use crate::github::queries::PrDetailNode;
-use crate::store::{BoardRow, PrRow};
+use crate::store::{BoardRow, PrRow, Scope};
 
 pub struct App {
     pub active_days: u32,
@@ -13,6 +13,7 @@ pub struct App {
     pub shows_help: bool,
     pub board: List<BoardRow>,
     pub queue: List<PrRow>,
+    pub scope: Scope,
     pub shows_queue: bool,
     pub synced_at: Option<i64>,
     pub repos_synced_at: Option<i64>,
@@ -81,6 +82,7 @@ impl App {
             shows_help: false,
             board: List::new(),
             queue: List::new(),
+            scope: Scope::Personal,
             shows_queue: false,
             synced_at: None,
             repos_synced_at: None,
@@ -104,6 +106,13 @@ impl App {
         }
         if !self.is_typing() {
             match key.code {
+                KeyCode::Char('a') if matches!(self.place(), Place::Board | Place::Queue) => {
+                    self.scope = match self.scope {
+                        Scope::Personal => Scope::All,
+                        Scope::All => Scope::Personal,
+                    };
+                    return Some(Effect::Load);
+                }
                 KeyCode::Char('q') => return Some(Effect::Quit),
                 KeyCode::Char('b') => return self.url().map(Effect::Open),
                 KeyCode::Char('?') => {
@@ -195,7 +204,10 @@ impl App {
             Place::Pr
         } else if self.repo.is_some() {
             Place::Repo
-        } else if self.board.rows.is_empty() && self.synced_at.is_none() {
+        } else if self.board.rows.is_empty()
+            && self.synced_at.is_none()
+            && self.repos_synced_at.is_none()
+        {
             Place::Message
         } else if self.shows_queue {
             Place::Queue

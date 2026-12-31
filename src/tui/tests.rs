@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 
 use super::app::{App, Effect};
 use super::draw;
-use crate::store::{BoardRow, PrRow};
+use crate::store::{BoardRow, PrRow, Scope};
 
 const NOW: i64 = 1_798_600_000;
 const HOUR: i64 = 60 * 60;
@@ -154,14 +154,14 @@ fn the_board_looks_like_the_design() {
 
     assert_eq!(
         full_screen(&mut app, 72, 8),
-        " Board │ Queue  non-archived  no forks  active 90d       synced 40s ago
+        " Board │ Queue  Personal  active 90d                     synced 40s ago
  REPO          REVIEW  MINE  OPEN  CI  PUSHED
 ▸acme/api           3     1    12  ✗   2h
  acme/web           1     0     7  ✓   5h
  you/dotfiles       0     0     1  ✓   3d
 
  ⚠ beta: SSO authorization needed
- Enter open  / search  Tab queue  b browser  ? help  q quit
+ Enter open  / search  Tab queue  a all repos  b browser  ? help  q quit
 "
     );
 }
@@ -216,7 +216,7 @@ fn search_narrows_the_board() {
     type_keys(&mut app, "ACME");
     assert_eq!(visible(&app), ["acme/api", "acme/web"]);
     assert_eq!(selected(&app), "acme/web");
-    assert!(screen(&mut app, 60, 5).starts_with(" Board │ Queue  /ACME "));
+    assert!(screen(&mut app, 60, 5).starts_with(" Board │ Queue  Personal  /ACME "));
 
     press(&mut app, KeyCode::Up);
     assert_eq!(press(&mut app, KeyCode::Enter), None);
@@ -334,7 +334,7 @@ fn the_queue_groups_prs_by_reason_and_names_teams() {
     let mut app = queue_app();
     assert_eq!(
         screen(&mut app, 110, 9),
-        " Board │ Queue 3  3 to review  1 mine                                                          synced 40s ago
+        " Board │ Queue 3  Personal  3 to review  1 mine                                                synced 40s ago
  REASON    PR              CI  REVIEW  LINES  UPDATED  AUTHOR  TITLE
 ▸DIRECT    acme/api#123    ✓           +5 −3  2h       alice   Fix the login flow
  DIRECT    you/dotfiles#7  ✓           +5 −3  2h       alice   Tidy up
@@ -416,7 +416,7 @@ fn a_queued_pr_opens_directly_and_goes_back_to_the_queue() {
     assert!(screen(&mut app, 80, 6).starts_with(" you/dotfiles#7  Tidy up"));
     press(&mut app, KeyCode::Tab);
     assert_eq!(press(&mut app, KeyCode::Esc), Some(Effect::Load));
-    assert!(screen(&mut app, 80, 6).starts_with(" Board │ Queue 3  3 to review"));
+    assert!(screen(&mut app, 80, 6).starts_with(" Board │ Queue 3  Personal  3 to review"));
 }
 
 #[test]
@@ -614,7 +614,7 @@ fn help_lists_the_keys_until_the_next_one() {
 #[test]
 fn hints_follow_what_is_on_screen() {
     let mut app = queue_app();
-    let queue = " Enter open  / search  Tab board  b browser  ? help  q quit";
+    let queue = " Enter open  / search  Tab board  a all repos  b browser  ? help  q quit";
     assert_eq!(hints(&mut app, 80), queue);
     press(&mut app, KeyCode::Tab);
     assert_eq!(hints(&mut app, 80), queue.replace("board", "queue"));
@@ -696,6 +696,10 @@ fn empty_lists_say_why() {
     assert!(shown.contains("\n Loading…\n") && !shown.contains("0 open PRs"));
 
     let mut idle = app(&[]);
+    idle.synced_at = None;
+    assert!(screen(&mut idle, 80, 5).contains("Press a for all repos"));
+    assert_eq!(press(&mut idle, KeyCode::Char('a')), Some(Effect::Load));
+    idle.synced_at = Some(NOW);
     assert!(screen(&mut idle, 80, 5).contains("\n No repos were pushed to in the last 90 days\n"));
 
     idle.repos_synced_at = None;
@@ -739,4 +743,20 @@ fn a_sync_error_shows_once() {
     assert_eq!(screen(&mut app, 60, 6).matches('⚠').count(), 1);
     app.warnings.clear();
     assert!(screen(&mut app, 60, 6).ends_with(" ⚠ queue: offline; repos: offline\n"));
+}
+
+#[test]
+fn scope_follows_tabs_and_leaves_search_intact() {
+    let mut app = app(&["you/api"]);
+    type_keys(&mut app, "/a");
+    assert_eq!(app.scope, Scope::Personal);
+    press(&mut app, KeyCode::Enter);
+    assert_eq!(press(&mut app, KeyCode::Char('a')), Some(Effect::Load));
+    assert_eq!(app.scope, Scope::All);
+    press(&mut app, KeyCode::Tab);
+    assert!(screen(&mut app, 80, 5).contains("All repos  /a"));
+    assert!(hints(&mut app, 80).contains("a personal"));
+    assert_eq!(press(&mut app, KeyCode::Char('a')), Some(Effect::Load));
+    assert_eq!(app.scope, Scope::Personal);
+    assert_eq!(app.queue.search.value(), "a");
 }

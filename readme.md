@@ -3,13 +3,13 @@
 The state of every GitHub repo you can access, in your terminal, with the ones that need your review at the top.
 
 ```
- Board │ Queue 4  non-archived  no forks  active 90d     synced 40s ago
+ Board │ Queue 4  All repos  active 90d                  synced 40s ago
  REPO               REVIEW  MINE  OPEN  CI  PUSHED
 ▸acme/api                3     1    12  ✗   2h
  acme/web                1     0     7  ✓   5h
  you/dotfiles            0     0     1  ✓   3d
 
- Enter open  / search  Tab queue  b browser  ? help  q quit
+ Enter open  / search  Tab queue  a personal  b browser  ? help  q quit
 ```
 
 A background job refreshes a local cache every 2 minutes through your existing `gh` login. The app reads only that cache, so it opens instantly and still works offline. It never writes to GitHub.
@@ -30,6 +30,8 @@ To remove it, run `pinax agent uninstall`, then `cargo uninstall pinax`, then de
 
 ## Use
 
+Pinax starts in **Personal**. You see your own repos and PRs you opened anywhere, including public projects owned by other people or organizations. Press `a` for **All repos** to include other repos and their review requests. Press it again to return to Personal. The setting lasts until you quit and leaves `pinax list` unchanged.
+
 The bottom line shows the keys that work on the current screen, and `?` lists them all.
 
 | Key | Action |
@@ -38,6 +40,7 @@ The bottom line shows the keys that work on the current screen, and `?` lists th
 | `Enter` | Open a repo's PRs, then a PR. On a PR, show its collapsed parts |
 | `Esc` | Go back, or clear the search |
 | `Tab` | Switch between the board and the review queue |
+| `a` | Toggle Personal and All repos on the board or queue |
 | `/` | Search by name |
 | `b` | Open in the browser |
 | `PgUp` `PgDn` | Scroll a PR by a page |

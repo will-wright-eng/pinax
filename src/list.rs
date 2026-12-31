@@ -5,10 +5,10 @@ use serde_json::Value;
 
 use crate::config::Config;
 use crate::domain::{Tier, one_line};
-use crate::store::{BoardRow, PrRow, Store};
+use crate::store::{BoardRow, PrRow, Scope, Store};
 
 pub fn board(store: &Store, config: &Config, json: bool, now: i64) -> Result<String> {
-    let rows = store.board(config.pushed_since(now))?;
+    let rows = store.board(config.pushed_since(now), Scope::All)?;
     if json {
         return Ok(serde_json::to_string_pretty(&rows)? + "\n");
     }
@@ -16,7 +16,7 @@ pub fn board(store: &Store, config: &Config, json: bool, now: i64) -> Result<Str
 }
 
 pub fn queue(store: &Store, json: bool, now: i64) -> Result<String> {
-    let rows = store.queue()?;
+    let rows = store.queue(Scope::All)?;
     if json {
         return Ok(serde_json::to_string_pretty(&rows)? + "\n");
     }
