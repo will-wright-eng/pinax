@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.0](https://github.com/will-wright-eng/pinax/compare/v0.1.1...v0.2.0) (2026-12-31)
+
+
+### Features
+
+* **tui:** default to personal repos and contributions with an all-repos toggle ([784592d](https://github.com/will-wright-eng/pinax/commit/784592db0f94feb889916969f027ea62c161349d))
+
 ## [0.1.1](https://github.com/will-wright-eng/pinax/compare/v0.1.0...v0.1.1) (2026-12-30)
 
 
