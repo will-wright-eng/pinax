@@ -1,6 +1,6 @@
 [package]
 name = "pinax"
-version = "0.1.1"
+version = "0.2.0"
 edition = "2024"
 description = "The state of every GitHub repo you can access, in your terminal"
 repository = "https://github.com/will-wright-eng/pinax"
